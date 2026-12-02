@@ -211,3 +211,14 @@ The 12-case set caught the model rewriting "summarise" as "summarize" — an edi
 speaker's own words" forbids, and one no amount of extra precision fixes, since it is an
 instruction gap rather than a quantisation artefact. The prompt now forbids converting
 British spellings, `CleanupPromptBuilderTests` guards the rule, and the case passes.
+
+## 23. Capture starts on key-down, and that settled the pre-roll question (§4, §6.1)
+
+§6.1 opens the microphone the moment the hotkey goes down, before the 250 ms hold threshold
+decides whether this is a recording at all, so a tap simply throws away a few hundred
+milliseconds of audio. The pre-roll ring buffer in §4 was the fallback if that proved
+insufficient.
+
+Hand-testing found no clipped first syllables, so the fallback is unnecessary and the stretch
+goal can be closed rather than carried. Had capture started at the 250 ms mark instead, the
+first word would have been cut every time.

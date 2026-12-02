@@ -43,6 +43,16 @@ interrupted.
 | `tools/VoxKey.Spike` | Developer smoke tests: list microphones, record a clip, query the GPU, re-pin model checksums, and run the whole model pipeline headlessly |
 | `tools/VoxKey.UiPreview` | Renders every window to PNG in both themes, so styling can be checked without clicking through the app |
 
+## Status
+
+Working end to end on an RTX 3060 Laptop: a 4-second dictation goes from speech to pasted
+text in about a second (ASR ~250 ms on the CPU, AI cleanup ~700 ms on the GPU). Push-to-talk,
+hands-free, Esc-cancel, shortcut passthrough and the no-text-field fallback are all verified
+by hand; see [docs/TESTING.md](docs/TESTING.md) for what is checked and what is left.
+
+Not done: the rest of the manual app matrix (other editors, elevated windows, multi-monitor
+DPI, the 5-minute cap) and compiling the installer, which needs Inno Setup.
+
 ## Using it
 
 | Action | Key |

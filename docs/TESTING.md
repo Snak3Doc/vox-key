@@ -105,17 +105,36 @@ which is the §10 step 9 "test window to check both themes".
 
 ## Manual matrix (spec §10 step 26)
 
-Still needs a human at the keyboard. Note that the hotkey itself **cannot** be automated:
-the hook ignores injected keystrokes on purpose (see decision 8), so synthetic key events are
-invisible to it by design. Everything downstream of the hotkey has been exercised above.
+### Verified on an RTX 3060 Laptop, 2026-12-02
 
-- [ ] Notepad, Word, Chrome/Edge text fields, VS Code, Discord/Slack (Electron), Windows Terminal
+Driven by hand; timings read back from the log, which never contains transcript text.
+
+| Check | Result |
+|---|---|
+| Push-to-talk into Notepad | pass — 4.0 s audio: ASR 249 ms, AI 783 ms, pasted (~1.03 s end to end) |
+| Second dictation | pass — 4.1 s audio: ASR 253 ms, AI 676 ms, pasted (~0.93 s) |
+| Hands-free (double-tap, single tap to stop) | pass |
+| Esc cancels mid-recording, nothing pasted | pass |
+| Right Ctrl+C passes through, no stray paste | pass |
+| Desktop focused → "No text field – copied" | pass — detected, text left on the clipboard |
+| Hotkey held with no speech → "Didn't catch that" | pass — two silent recordings, nothing pasted |
+| **First syllable not clipped** | **pass** — see below |
+| Overlay position (bottom-centre, above taskbar) | pass |
+| Start cue not transcribed as a word | pass |
+| Clipboard restored after paste | pass — restored in 0–1 ms |
+| Warnings or errors in the log | none |
+
+**The pre-roll stretch goal (§4) is not needed.** It was conditional — "only worth doing if
+testing shows clipping" — and no clipping was observed, which is what starting capture on
+key-down rather than after the 250 ms hold threshold was for (§6.1). It can be dropped from
+the backlog rather than left open.
+
+### Still to do
+
+- [ ] Word, Chrome/Edge text fields, VS Code, Discord/Slack (Electron), Windows Terminal
 - [ ] An elevated Command Prompt → expect "Admin window – copied"
-- [ ] The desktop → expect "No text field – copied"
 - [ ] Two monitors, at 100% and 150% DPI
 - [ ] Light and dark themes, and switching Windows' theme while running
 - [ ] Three dictations queued in quick succession
 - [ ] Unplug the microphone mid-recording → expect "Microphone disconnected"
-- [ ] Right Ctrl+C and Right Ctrl+V → the shortcut works, no stray paste
 - [ ] A 5-minute hands-free recording → auto-stops and pastes
-- [ ] Confirm the first syllable is not clipped; if it is, note it for the pre-roll stretch goal (§4)
