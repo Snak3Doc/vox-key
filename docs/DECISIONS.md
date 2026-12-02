@@ -266,3 +266,30 @@ now reports access-denied distinctly and the caller treats it as elevated.
 
 This cannot be covered by a unit test, since it needs a real elevated process, so
 `VoxKey.UiPreview elevation` prints the paste step's verdict for whatever window has focus.
+
+## 26. Silence is rejected before ASR, because Parakeet invents words for short clips (§6.2)
+
+Hand-testing found that tapping the hotkey just past the hold threshold and saying nothing
+pasted a word the user never said: "Okay.", "Yeah.", "Mm-hmm.", "True." The log split cleanly
+— every clip of 0.2–0.6 s produced a word, every clip over 1.2 s correctly produced nothing.
+Parakeet returns an empty string for a second or more of silence, but on a very short silent
+clip it emits its highest-prior token instead.
+
+Nothing downstream could catch it. §6.3 deliberately keeps "okay" and "yeah" because they
+carry meaning, and §6.4 skips the LLM under four words, so a single invented word reaches the
+clipboard untouched. §6.2's "empty result → Didn't catch that" never fires, because the result
+is not empty.
+
+`SpeechDetector` therefore gates the pipeline ahead of the ASR call: a clip needs at least
+100 ms of audio above −50 dBFS to be transcribed at all. Both numbers are measured rather
+than guessed:
+
+- Room noise on the test machine sat at −61 to −75 dBFS and speech at a normal distance
+  reaches −40 to −20 dBFS, so −50 sits in the gap with margin either side.
+- The 100 ms floor stops a single click passing, which matters because VoxKey's own start cue
+  is ~18 ms at about −19 dBFS — a per-window check would have been tripped by the app's own
+  sound. Even a short word runs well past 100 ms.
+
+Confirmed by hand afterwards: eight silent taps of 0.5–0.9 s were all rejected, while single
+spoken words of 0.7–0.8 s and deliberately quiet speech still transcribed. The gate also
+skips the ASR call, so a stray tap now costs nothing.

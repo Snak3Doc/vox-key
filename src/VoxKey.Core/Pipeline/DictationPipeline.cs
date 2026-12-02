@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Threading.Channels;
 using VoxKey.Core.Asr;
+using VoxKey.Core.Audio;
 using VoxKey.Core.Cleanup;
 using VoxKey.Core.Logging;
 using VoxKey.Core.Models;
@@ -141,6 +142,16 @@ public sealed class DictationPipeline : IAsyncDisposable
     private async Task ProcessAsync(DictationJob job, CancellationToken cancellationToken)
     {
         var settings = _settings();
+
+        // 0. Is there any speech here at all? Parakeet invents a backchannel word ("Okay.",
+        // "Yeah.") for very short silent clips, so a stray tap of the hotkey would otherwise
+        // paste a word nobody said.
+        if (!SpeechDetector.ContainsSpeech(job.Samples16kMono))
+        {
+            _log.Info($"No speech in {job.Duration.TotalSeconds:0.0}s of audio; not transcribing.");
+            Notice?.Invoke(PipelineNotice.NothingHeard);
+            return;
+        }
 
         // 1. Speech to text.
         var asrWatch = Stopwatch.StartNew();

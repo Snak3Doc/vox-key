@@ -122,6 +122,9 @@ Driven by hand; timings read back from the log, which never contains transcript 
 | Right Ctrl+C passes through, no stray paste | pass |
 | Desktop focused → "No text field – copied" | pass — detected, text left on the clipboard |
 | Hotkey held with no speech → "Didn't catch that" | pass — two silent recordings, nothing pasted |
+| Short tap with no speech → no stray word | pass after fix — eight silent taps of 0.5–0.9 s rejected before ASR (decision 26) |
+| Single spoken words still transcribed | pass — 0.7 s and 0.8 s clips came through |
+| Deliberately quiet speech still transcribed | pass |
 | **First syllable not clipped** | **pass** — see below |
 | Overlay position (bottom-centre, above taskbar) | pass |
 | Start cue not transcribed as a word | pass |

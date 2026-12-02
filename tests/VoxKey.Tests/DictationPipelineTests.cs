@@ -57,7 +57,22 @@ internal sealed class FakePaster : IPaster
 
 public sealed class DictationPipelineTests
 {
-    private static DictationJob Job(int samples = 16_000) =>
+    /// <summary>
+    /// A job whose audio is loud enough to pass the speech gate, so these tests exercise the
+    /// pipeline rather than the gate. <see cref="SilentJob"/> covers the other side.
+    /// </summary>
+    private static DictationJob Job(int samples = 16_000)
+    {
+        var audio = new float[samples];
+        for (var i = 0; i < audio.Length; i++)
+        {
+            audio[i] = i % 2 == 0 ? 0.2f : -0.2f;
+        }
+
+        return new DictationJob(audio, DateTime.UtcNow.AddSeconds(-1), DateTime.UtcNow, RecordingMode.Hold);
+    }
+
+    private static DictationJob SilentJob(int samples = 16_000) =>
         new(new float[samples], DateTime.UtcNow.AddSeconds(-1), DateTime.UtcNow, RecordingMode.Hold);
 
     private static async Task<T> WaitFor<T>(Func<T?> probe, TimeSpan? timeout = null) where T : class
@@ -135,6 +150,25 @@ public sealed class DictationPipelineTests
 
         Assert.Equal(PipelineNotice.NothingHeard, notice);
         Assert.Empty(paster.Pasted);
+    }
+
+    [Fact]
+    public async Task SilentAudioIsNeverTranscribed()
+    {
+        // Guards the reported bug: a short silent tap made the engine invent "Okay." / "Yeah."
+        var paster = new FakePaster();
+        var asr = new FakeAsr("Okay.");
+        PipelineNotice? notice = null;
+        await using var pipeline = new DictationPipeline(asr, paster, () => new AppSettings());
+        pipeline.Notice += value => notice = value;
+
+        pipeline.Enqueue(SilentJob());
+
+        await WaitFor(() => notice is null ? null : (object)notice);
+
+        Assert.Equal(PipelineNotice.NothingHeard, notice);
+        Assert.Empty(paster.Pasted);
+        Assert.Empty(asr.SampleCounts);
     }
 
     [Fact]
