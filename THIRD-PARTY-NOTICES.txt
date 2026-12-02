@@ -1,0 +1,42 @@
+VoxKey — third-party notices
+============================
+
+VoxKey bundles or downloads the components below. This file is a starting point; confirm
+each licence before redistributing the installer (spec §10 step 28).
+
+Downloaded at first run
+-----------------------
+
+NVIDIA Parakeet TDT 0.6B v2
+    Model weights (c) NVIDIA Corporation, under the NVIDIA Community Model License.
+    https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2
+
+    The ONNX export VoxKey downloads is redistributed by the sherpa-onnx maintainer:
+    https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8
+
+Qwen3.5 4B
+    Model weights (c) Alibaba Cloud, under the Qwen licence.
+    GGUF conversion: https://huggingface.co/unsloth/Qwen3.5-4B-GGUF
+
+Bundled with the application
+----------------------------
+
+sherpa-onnx (k2-fsa)                     Apache-2.0
+ONNX Runtime (Microsoft)                 MIT
+LLamaSharp                               MIT
+llama.cpp (ggml-org)                     MIT
+NAudio (Mark Heath)                      MIT
+H.NotifyIcon                             MIT
+Microsoft.Windows.CsWin32                MIT
+.NET runtime and WPF (Microsoft)         MIT
+
+NVIDIA cuBLAS (cublas64_13.dll, cublasLt64_13.dll)
+    (c) NVIDIA Corporation, redistributed under the NVIDIA Software Licence Agreement.
+    Fetched by scripts/fetch-cuda-redist.ps1 from NVIDIA's own redistributable package.
+    Confirm the redistribution terms for the exact CUDA version shipped before handing the
+    installer to anyone.
+
+If the sherpa-onnx CUDA natives are bundled (see docs/MODELS.md), the NVIDIA CUDA and
+cuDNN runtime libraries they depend on are redistributed under the NVIDIA Software
+Licence Agreement and the cuDNN Supplement. Check the redistribution terms for the exact
+CUDA version shipped before handing the installer to anyone.

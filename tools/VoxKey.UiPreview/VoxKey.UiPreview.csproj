@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>VoxKey.UiPreview</RootNamespace>
+    <AssemblyName>VoxKey.UiPreview</AssemblyName>
+    <StartupObject>VoxKey.UiPreview.Program</StartupObject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Page, not ApplicationDefinition: this tool supplies its own Main. -->
+    <ApplicationDefinition Remove="App.xaml" />
+    <Page Include="App.xaml" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\VoxKey.App\VoxKey.App.csproj" />
+  </ItemGroup>
+
+</Project>

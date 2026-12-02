@@ -1,0 +1,76 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>VoxKey.Spike</RootNamespace>
+    <AssemblyName>VoxKey.Spike</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\VoxKey.Core\VoxKey.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="org.k2fsa.sherpa.onnx.runtime.win-x64" Version="2.0.1" />
+    <PackageReference Include="LLamaSharp.Backend.Cuda13.Windows" Version="0.30.0" />
+  </ItemGroup>
+
+  <!--
+    llama.cpp's CUDA backend needs two things the NuGet package does not provide:
+
+      ggml-cpu.dll - shipped only in the CPU backend folders, but ggml.dll imports it, so the
+                     CUDA folder cannot load without it;
+      cuBLAS       - redistributed by neither LLamaSharp nor the NVIDIA driver. Run
+                     scripts/fetch-cuda-redist.ps1 to put it in cuda-redist/.
+
+    Without these, llama.cpp silently falls back to the CPU and a cleanup pass takes about ten
+    seconds instead of half a second. See docs/MODELS.md.
+  -->
+  <Target Name="CompleteCudaBackend" AfterTargets="Build" Condition="'$(OS)' == 'Windows_NT'">
+    <PropertyGroup>
+      <CudaNativeDir>$(OutDir)runtimes\win-x64\native\cuda13\</CudaNativeDir>
+      <CpuNativeDir>$(OutDir)runtimes\win-x64\native\avx2\</CpuNativeDir>
+    </PropertyGroup>
+
+    <ItemGroup>
+      <CudaRedistFile Include="$(MSBuildThisFileDirectory)..\..\cuda-redist\*.dll" />
+    </ItemGroup>
+
+    <Copy SourceFiles="$(CpuNativeDir)ggml-cpu.dll"
+          DestinationFolder="$(CudaNativeDir)"
+          SkipUnchangedFiles="true"
+          Condition="Exists('$(CudaNativeDir)ggml.dll') And Exists('$(CpuNativeDir)ggml-cpu.dll')" />
+
+    <Copy SourceFiles="@(CudaRedistFile)"
+          DestinationFolder="$(CudaNativeDir)"
+          SkipUnchangedFiles="true"
+          Condition="Exists('$(CudaNativeDir)ggml-cuda.dll')" />
+
+    <Warning Text="cuda-redist/ is empty, so AI cleanup will run on the CPU (about 10 s per dictation). Run scripts/fetch-cuda-redist.ps1 to fix this."
+             Condition="Exists('$(CudaNativeDir)ggml-cuda.dll') And !Exists('$(CudaNativeDir)cublas64_13.dll')" />
+  </Target>
+
+  <!--
+    sherpa-onnx's CUDA build is published only as a GitHub release archive, never on NuGet, so
+    the NuGet natives are CPU-only and silently ignore provider="cuda". Dropping the CUDA build
+    into native-cuda/ at the repository root makes NativeLibraryLoader prefer it at startup.
+    Run scripts/fetch-sherpa-cuda.ps1 to populate it. See docs/MODELS.md.
+  -->
+  <Target Name="CopySherpaCudaNatives" AfterTargets="Build" Condition="'$(OS)' == 'Windows_NT'">
+    <ItemGroup>
+      <SherpaCudaFile Include="$(MSBuildThisFileDirectory)..\..\native-cuda\*.dll" />
+    </ItemGroup>
+
+    <Copy SourceFiles="@(SherpaCudaFile)"
+          DestinationFolder="$(OutDir)native-cuda\"
+          SkipUnchangedFiles="true"
+          Condition="'@(SherpaCudaFile)' != ''" />
+
+    <!-- The CUDA execution provider links against cuBLAS, same as llama.cpp does. -->
+    <Copy SourceFiles="@(CudaRedistFile)"
+          DestinationFolder="$(OutDir)native-cuda\"
+          SkipUnchangedFiles="true"
+          Condition="'@(SherpaCudaFile)' != '' And '@(CudaRedistFile)' != ''" />
+  </Target>
+
+</Project>

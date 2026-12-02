@@ -1,0 +1,213 @@
+# Implementation decisions
+
+Places where the spec was silent, ambiguous, or where reality differed from its
+assumptions. Each one names the spec section it relates to.
+
+## 1. A shortcut key during an established recording discards it (§3.4 / §6.1 / §11)
+
+**The spec says both things.** §3.4 says "Any recording started by that Right Ctrl press
+is discarded silently", and the §11 edge-case note says a Right Ctrl held past 250 ms
+before the second key "starts a recording, then discards it on the second key… The start
+cue will have played: an accepted minor glitch." But the transition list in §6.1 says
+"Recording + any other key down (except Esc): ignore it… recording continues."
+
+**Chosen: discard**, matching §3.4 and §11.
+
+**Why:** if it kept recording, pressing Right Ctrl+C after a 300 ms hold would copy *and*,
+on release, paste a stray dictation into the document. Losing a dictation you then redo is
+the lesser harm, and it is consistent with "shortcuts always work". The behaviour is a
+single named constant,
+[`HotkeyStateMachine.DiscardRecordingOnOtherKey`](../src/VoxKey.Core/Hotkeys/HotkeyStateMachine.cs),
+so flipping it is a one-line change with tests either side.
+
+## 2. A long hold during hands-free does nothing (§6.1)
+
+§6.1 says hands-free stops on "Right Ctrl down then up (a tap, < 250 ms, no other key
+between)". Taken literally, holding the key for 400 ms and releasing does nothing. That is
+what is implemented, because the alternative — treating any release as a stop — would make
+a Right Ctrl+C shortcut stop the recording whenever the timing slipped. Worth watching in
+the manual test pass; users may find it surprising.
+
+## 3. Parakeet runs int8 on the CPU because the GPU is better spent on the LLM (§2, §12)
+
+This entry has been rewritten twice, which is the point of keeping it.
+
+First it said the CPU build was used because sherpa-onnx ships CUDA natives only as a GitHub
+release archive. True, but it dressed up an unfinished job as a decision. The archive was then
+fetched (only v2.0.1 has a Windows CUDA build; v2.0.2 and v2.0.3 are Linux-only, hence the
+package pin) and everything was benchmarked:
+
+| Export | Provider | Warm median | VRAM |
+|---|---|---|---|
+| int8 | CPU | 205 ms | — |
+| int8 | CUDA | 469 ms | +195 MiB |
+| fp32 | CUDA | **33 ms** | +3,375 MiB |
+
+So the GPU *is* far better at this — with the fp32 export, 6x faster than the shipping setup.
+int8 on CUDA is slower than on the CPU because ONNX Runtime has no efficient CUDA kernels for
+quantised operators.
+
+The deciding measurement was running fp32-on-GPU alongside Qwen. It fits, with 15 MiB spare,
+and cleanup then collapses from 500 ms to 4,600–5,100 ms: **~705 ms total becomes ~4,935 ms**.
+Trading 170 ms of ASR for 4.4 seconds of cleanup is a bad deal, and no headroom means anything
+else touching the GPU breaks it.
+
+Hence: int8 on the CPU for ASR, the whole GPU for the LLM. On a larger card the answer flips,
+and `ParakeetService` discovers whichever export is in its model folder, so that is a
+configuration change rather than a code change. Numbers in [MODELS.md](MODELS.md).
+
+## 4. Text that cleans down to punctuation counts as nothing heard (§6.3, §6.2)
+
+"Um, uh, erm." reduces to a bare "." once the fillers go. The rules in §6.3 do not cover
+that, and pasting "." would be wrong, so `RulesCleanup` returns an empty string when
+nothing with a letter or digit survives — which routes into §6.2's existing
+"empty result → Didn't catch that" path.
+
+## 5. Filler removal eats an adjacent comma on either side (§6.3)
+
+§6.3 says fillers are removed "with optional adjacent comma" without saying which side.
+Both are consumed, so "I think, um, that" becomes "I think that" rather than
+"I think, that". Covered by tests in `RulesCleanupTests`.
+
+## 6. The microphone stays open while Settings is visible (§3.6 vs §6.6)
+
+§3.6 wants a live level meter while Settings is open; §6.6 wants the mic closed when idle
+so Windows' "in use" indicator goes out. `AudioCaptureService` reference-counts the two
+reasons to hold the device — a dictation and the meter — so the indicator is lit only
+while Settings is actually on screen, which is a deliberate user action. A side benefit:
+holding the hotkey with Settings open skips the device-open latency entirely.
+
+## 7. Double-tap keeps the microphone open (§6.1)
+
+A literal reading of §6.1 would stop capture on the second tap and start it again for
+hands-free, paying the 30–100 ms device-open cost at the exact moment dictation starts.
+Instead the buffer is reset and the stream kept
+(`AudioCaptureService.RestartRecordingBuffer`), which is the same thing the "start capture
+on key-down" rationale in §6.1 is arguing for.
+
+## 8. Injected keystrokes are ignored by the hook
+
+Not in the spec, but necessary: the `SendInput` Ctrl+V from a paste comes back round
+through the low-level hook. Without filtering `LLKHF_INJECTED`, a paste from one queued
+dictation would register as "another key pressed" and discard a recording the user had
+just started — exactly the queued-dictations case §3.15 is meant to support.
+
+## 9. The hook stays tiny; Esc swallowing is a flag
+
+§12 warns that Windows silently unhooks slow callbacks. The callback classifies the key,
+reads one `volatile bool` to decide whether to swallow Esc, raises an event and returns;
+the state machine runs on the UI thread. The Esc key-up is swallowed alongside the
+key-down, so the target app never sees half a keypress.
+
+## 10. A missed timer tick does not lose audio (§6.1)
+
+The 250 ms promotion is driven by a 25 ms timer. If the UI thread stalls past the
+threshold and the key is then released, the state machine submits the recording rather
+than discarding it as a tap — the user held the key long enough, so the audio is real.
+
+## 11. Window placement is done in physical pixels (§6.7)
+
+WPF's `Left`/`Top` are device-independent units relative to the window's current DPI,
+which is wrong while the overlay is moving to a monitor with different scaling. Placement
+goes through `SetWindowPos` with physical coordinates from `GetMonitorInfo` and
+`GetDpiForMonitor`, and repositions on `DpiChanged`.
+
+## 12. Compiled XAML uses relative pack URIs; runtime code uses absolute ones
+
+A relative pack URI in compiled XAML resolves against the *entry* assembly. That is right
+for `VoxKey.exe` but breaks when another host loads these windows, so `ThemeService` and
+the asset loaders use absolute `pack://application:,,,/VoxKey;component/...` URIs, and the
+UI preview tool supplies its own `App.xaml`.
+
+## 13. Single instance uses `createdNew`, not `WaitOne`
+
+A named mutex is reentrant for the thread that owns it, so `WaitOne` hands a second caller
+*in the same process* a false win. `new Mutex(false, name, out var createdNew)` does not.
+Caught by a test before it could ever be seen in the app.
+
+## 14. The clipboard snapshot is best-effort per format (§6.5)
+
+§6.5 lists six formats to preserve. One awkward format (a delayed-render image, say) must
+not cost the rest of the snapshot, so each is copied in its own try/catch and whatever
+succeeds is restored. Formats outside that list are a documented casualty, as the spec
+allows.
+
+## 15. Thinking is disabled by prefilling the empty block (§6.4)
+
+§6.4 says Qwen's thinking "must be disabled (via the chat template's no-thinking option)".
+`LLamaSharp.LLamaTemplate` does not expose that flag, and the spike showed why it matters:
+once the model was on the GPU it sometimes genuinely reasoned out loud, blew through
+`maxTokens` mid-thought, and the truncated reply still contained `<transcript>` tags — so
+the safety net threw the whole thing away and that dictation lost its cleanup.
+
+`LlmCleanupService` now appends `<think>\n\n</think>\n\n` to the prompt after the
+assistant header, which is exactly what Qwen's own template emits when `enable_thinking` is
+false: the model resumes after a thinking block it believes it has already finished. With
+that in place the spike shows no `<think>` output at all and every case accepted.
+`LlmSafetyNet.Unwrap` still strips the tags, as the spec asks, but as a second line of
+defence rather than the mechanism.
+
+## 16. GPU usage is measured, never assumed (§6.9, §12)
+
+Both sherpa-onnx and llama.cpp fall back to the CPU *silently* when their CUDA libraries
+cannot load. Reporting the provider we asked for would make the Settings footer and the
+log lie. So `ParakeetService` only requests CUDA when the CUDA natives are really loaded,
+and `LlmCleanupService` measures VRAM across the model load and reports what actually
+happened. See [MODELS.md](MODELS.md) for the measurements.
+
+## 17. The CUDA backend is completed at build time, not documented as a manual step
+
+LLamaSharp's CUDA backend package is not self-sufficient: `ggml.dll` imports `ggml-cpu.dll`,
+which ships only in the CPU folders, and `ggml-cuda.dll` imports cuBLAS, which nothing in the
+chain redistributes. Rather than leave two "copy these files" steps in a README that someone
+will skip, the `CompleteCudaBackend` target in the app and spike projects copies both into
+place on every build, and warns when cuBLAS is absent. Fetching cuBLAS stays a deliberate
+opt-in (`scripts/fetch-cuda-redist.ps1`) because it is a 404 MB download from NVIDIA.
+
+## 18. A loaded ASR model is smoke-tested before it is called Ready (§6.9)
+
+sherpa-onnx's C API signals a failed initialisation by returning a null handle rather than
+throwing, so `new OfflineRecognizer(config)` "succeeds" and the failure only surfaces as a
+`NullReferenceException` on the first real dictation. Found for real: the fp32 export on CUDA
+without cuDNN present. The app would have logged "Hotkey is live" and then failed every
+dictation, with no fallback taken.
+
+`ParakeetService` now decodes 100 ms of silence before reporting `Ready`, so a provider that
+failed quietly is caught while there is still a CPU fallback to take. Verified: with cuDNN
+missing the log shows the smoke test failing and the provider falling back to CPU, and
+transcription then works.
+
+## 19. The CUDA folder is added to the process DLL search path (§6.9)
+
+`NativeLibrary.Load` with an absolute path resolves that module's own static imports from its
+folder, but nothing more. ONNX Runtime loads cuDNN, cuBLAS and the rest *later*, by plain file
+name, and that search uses the process DLL search order — which does not include wherever the
+provider came from. So cuDNN sat next to the provider and still failed to load.
+`NativeLibraryLoader` now calls `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)`
+and `AddDllDirectory` for the CUDA folder.
+
+## 20. A smaller LLM would fit everything on the GPU, and is still the wrong trade (§3.11, §6.4)
+
+Qwen3.5-2B at Q6_K (1,502 MiB) leaves room for the fp32 ASR export on the GPU: 5,029 MiB of
+6,144 with 1,115 MiB spare, and ~315 ms end to end against the shipping ~705 ms. Twice as
+fast, comfortably within VRAM.
+
+It was rejected on measured quality. Given identical fp32 ASR output, the 2B left
+"on Tuesday. No, Wednesday." unresolved where the 4B produced "on Wednesday.", and spelled a
+custom vocabulary term "SnakeDock" where the 4B produced "SnakeDoc". Resolving self-corrections
+and honouring the vocabulary are the two reasons the LLM pass exists, so losing them to save
+390 ms on an already sub-second path is a bad trade. Numbers in [MODELS.md](MODELS.md).
+
+## 21. Q4_K_M stays, because Q6_K produced identical output (§2)
+
+The spec chose Q4_K_M when the plan had Parakeet sharing the GPU. It does not, so ~3.3 GB is
+free and the larger quants fit. Q6_K (3,363 MiB) was tested against the 12-case cleanup set
+and produced **byte-identical output on all twelve**, at a slightly slower 578 ms against
+519 ms. No gain, +749 MiB VRAM, +900 MB download: Q4_K_M stays.
+
+## 22. The Light prompt pins British spelling (§6.4)
+
+The 12-case set caught the model rewriting "summarise" as "summarize" — an edit "keep the
+speaker's own words" forbids, and one no amount of extra precision fixes, since it is an
+instruction gap rather than a quantisation artefact. The prompt now forbids converting
+British spellings, `CleanupPromptBuilderTests` guards the rule, and the case passes.

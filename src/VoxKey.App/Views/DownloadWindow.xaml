@@ -1,0 +1,58 @@
+<Window x:Class="VoxKey.App.Views.DownloadWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Style="{StaticResource Window.App}"
+        Title="Setting up — downloading speech models (one time)"
+        Width="520" SizeToContent="Height"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterScreen">
+
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
+    </Window.Resources>
+
+    <StackPanel Margin="24">
+        <TextBlock Style="{StaticResource Text.Title}" Text="Setting up VoxKey" />
+        <TextBlock Margin="0,8,0,0" TextWrapping="Wrap"
+                   Text="VoxKey needs to download its speech models once. They are stored on this machine and nothing is sent anywhere." />
+
+        <ItemsControl ItemsSource="{Binding Rows}" Margin="0,20,0,0">
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <Border Style="{StaticResource Card}" Margin="0,0,0,10" Padding="14">
+                        <StackPanel>
+                            <Grid>
+                                <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold"
+                                           HorizontalAlignment="Left" />
+                                <TextBlock Style="{StaticResource Text.Caption}" Text="{Binding SizeText}"
+                                           HorizontalAlignment="Right" VerticalAlignment="Center" />
+                            </Grid>
+                            <ProgressBar Margin="0,10,0,0" Minimum="0" Maximum="100" Value="{Binding Percent, Mode=OneWay}" />
+                            <TextBlock Style="{StaticResource Text.Caption}" Margin="0,8,0,0" Text="{Binding Status}" />
+                        </StackPanel>
+                    </Border>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
+        <TextBlock Style="{StaticResource Text.Caption}" Margin="0,4,0,0" Text="{Binding HelperText}" />
+
+        <Border Margin="0,14,0,0" Padding="12" CornerRadius="6"
+                Background="{DynamicResource Brush.Control.Background}"
+                BorderBrush="{DynamicResource Brush.Danger}" BorderThickness="1"
+                Visibility="{Binding HasError, Converter={StaticResource BoolToVisibility}}">
+            <TextBlock Text="{Binding Error}" TextWrapping="Wrap"
+                       Foreground="{DynamicResource Brush.Danger}" />
+        </Border>
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
+            <Button Content="Cancel" Click="OnCancelClick" />
+            <Button Content="Retry" Margin="8,0,0,0" Click="OnRetryClick"
+                    Visibility="{Binding HasError, Converter={StaticResource BoolToVisibility}}"
+                    IsEnabled="{Binding CanRetry}" />
+            <Button Content="Finish" Margin="8,0,0,0" Style="{StaticResource Button.Accent}"
+                    IsDefault="True" Click="OnFinishClick"
+                    IsEnabled="{Binding IsFinished}" />
+        </StackPanel>
+    </StackPanel>
+</Window>

@@ -1,0 +1,24 @@
+# Normalise text in the repository, check out native line endings.
+* text=auto
+
+*.cs      text diff=csharp
+*.csproj  text
+*.props   text
+*.slnx    text
+*.xaml    text
+*.md      text
+*.txt     text
+*.json    text
+*.iss     text
+*.manifest text
+
+# Scripts Windows will run: keep CRLF so they behave in every shell and editor.
+*.ps1 text eol=crlf
+
+# Never touch these.
+*.ico binary
+*.wav binary
+*.onnx binary
+*.gguf binary
+*.dll binary
+*.weights binary

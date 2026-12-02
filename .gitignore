@@ -1,0 +1,10 @@
+bin/
+obj/
+dev-models/
+*.user
+.vs/
+artifacts/
+TestResults/
+*.partial
+cuda-redist/
+native-cuda/

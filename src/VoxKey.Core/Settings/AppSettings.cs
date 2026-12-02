@@ -1,0 +1,132 @@
+using System.Text.Json.Serialization;
+using VoxKey.Core.Models;
+
+namespace VoxKey.Core.Settings;
+
+/// <summary>
+/// Everything persisted to %AppData%\VoxKey\settings.json (spec §5.1).
+/// Defaults here are the defaults a fresh install gets.
+/// </summary>
+public sealed class AppSettings
+{
+    public const int CurrentSchemaVersion = 1;
+
+    public const int MaxVocabularyItems = 200;
+    public const int MaxVocabularyItemLength = 64;
+
+    public int SchemaVersion { get; set; } = CurrentSchemaVersion;
+
+    /// <summary>WASAPI endpoint ID, or null for the system default device.</summary>
+    public string? InputDeviceId { get; set; }
+
+    public HotkeySettings Hotkey { get; set; } = new();
+
+    public string CancelKey { get; set; } = "Escape";
+
+    public int HandsFreeMaxSeconds { get; set; } = 300;
+
+    public bool RulesCleanupEnabled { get; set; } = true;
+
+    /// <summary>Forced off, and disabled in the UI, when the GPU has under 6 GB of VRAM.</summary>
+    public bool LlmCleanupEnabled { get; set; } = true;
+
+    public CleanupLevel CleanupLevel { get; set; } = CleanupLevel.Light;
+
+    public List<string> CustomVocabulary { get; set; } = [];
+
+    public AppTheme Theme { get; set; } = AppTheme.FollowWindows;
+
+    /// <summary>Mirrors the HKCU Run value; the registry is the source of truth on load.</summary>
+    public bool StartWithWindows { get; set; } = true;
+
+    public bool SoundCuesEnabled { get; set; } = true;
+
+    [JsonIgnore]
+    public TimeSpan HandsFreeMax => TimeSpan.FromSeconds(HandsFreeMaxSeconds);
+
+    public AppSettings Clone() => new()
+    {
+        SchemaVersion = SchemaVersion,
+        InputDeviceId = InputDeviceId,
+        Hotkey = Hotkey.Clone(),
+        CancelKey = CancelKey,
+        HandsFreeMaxSeconds = HandsFreeMaxSeconds,
+        RulesCleanupEnabled = RulesCleanupEnabled,
+        LlmCleanupEnabled = LlmCleanupEnabled,
+        CleanupLevel = CleanupLevel,
+        CustomVocabulary = [.. CustomVocabulary],
+        Theme = Theme,
+        StartWithWindows = StartWithWindows,
+        SoundCuesEnabled = SoundCuesEnabled,
+    };
+
+    /// <summary>
+    /// Clamps out-of-range values and tidies the vocabulary list. Called after loading and
+    /// before saving, so hand-edited files can't put the app in a bad state.
+    /// </summary>
+    public void Normalise()
+    {
+        Hotkey ??= new HotkeySettings();
+        Hotkey.Normalise();
+
+        if (string.IsNullOrWhiteSpace(CancelKey))
+        {
+            CancelKey = "Escape";
+        }
+
+        HandsFreeMaxSeconds = Math.Clamp(HandsFreeMaxSeconds, 10, 3600);
+
+        if (!Enum.IsDefined(CleanupLevel))
+        {
+            CleanupLevel = CleanupLevel.Light;
+        }
+
+        if (!Enum.IsDefined(Theme))
+        {
+            Theme = AppTheme.FollowWindows;
+        }
+
+        CustomVocabulary = NormaliseVocabulary(CustomVocabulary);
+    }
+
+    /// <summary>
+    /// Trims entries, drops blanks, truncates anything over 64 characters, removes
+    /// case-insensitive duplicates (keeping the first spelling) and caps the list at 200.
+    /// </summary>
+    public static List<string> NormaliseVocabulary(IEnumerable<string>? items)
+    {
+        var result = new List<string>();
+        if (items is null)
+        {
+            return result;
+        }
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var raw in items)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                continue;
+            }
+
+            var value = raw.Trim();
+            if (value.Length > MaxVocabularyItemLength)
+            {
+                value = value[..MaxVocabularyItemLength].TrimEnd();
+            }
+
+            if (value.Length == 0 || !seen.Add(value))
+            {
+                continue;
+            }
+
+            result.Add(value);
+            if (result.Count == MaxVocabularyItems)
+            {
+                break;
+            }
+        }
+
+        return result;
+    }
+}

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>VoxKey.GpuCheck</RootNamespace>
+    <AssemblyName>GpuCheck</AssemblyName>
+    <PublishSingleFile>true</PublishSingleFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\VoxKey.Core\VoxKey.Core.csproj" />
+  </ItemGroup>
+
+</Project>

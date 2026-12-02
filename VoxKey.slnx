@@ -1,0 +1,20 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/VoxKey.App/VoxKey.App.csproj" />
+    <Project Path="src/VoxKey.Core/VoxKey.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/VoxKey.Tests/VoxKey.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/VoxKey.GpuCheck/VoxKey.GpuCheck.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="tools/VoxKey.Spike/VoxKey.Spike.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="tools/VoxKey.UiPreview/VoxKey.UiPreview.csproj">
+      <Platform Project="x64" />
+    </Project>
+  </Folder>
+</Solution>

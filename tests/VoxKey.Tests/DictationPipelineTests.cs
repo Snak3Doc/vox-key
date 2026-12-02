@@ -1,0 +1,253 @@
+using System.Collections.Concurrent;
+using VoxKey.Core.Asr;
+using VoxKey.Core.Models;
+using VoxKey.Core.Pipeline;
+using VoxKey.Core.Settings;
+
+namespace VoxKey.Tests;
+
+/// <summary>Stand-in ASR engine that returns canned text, in order.</summary>
+internal sealed class FakeAsr : IAsrEngine
+{
+    private readonly Queue<string> _results;
+
+    public FakeAsr(params string[] results) => _results = new Queue<string>(results);
+
+    public ModelStatus Status => ModelStatus.Ready;
+
+    public string Provider => "fake";
+
+    public List<int> SampleCounts { get; } = [];
+
+    public Exception? ThrowOnTranscribe { get; set; }
+
+    public void Load()
+    {
+    }
+
+    public string Transcribe(float[] samples16kMono)
+    {
+        SampleCounts.Add(samples16kMono.Length);
+
+        if (ThrowOnTranscribe is not null)
+        {
+            throw ThrowOnTranscribe;
+        }
+
+        return _results.Count > 0 ? _results.Dequeue() : string.Empty;
+    }
+
+    public void Dispose()
+    {
+    }
+}
+
+internal sealed class FakePaster : IPaster
+{
+    public ConcurrentQueue<string> Pasted { get; } = new();
+
+    public PasteOutcome Outcome { get; set; } = PasteOutcome.Pasted;
+
+    public PasteOutcome Paste(string text)
+    {
+        Pasted.Enqueue(text);
+        return Outcome;
+    }
+}
+
+public sealed class DictationPipelineTests
+{
+    private static DictationJob Job(int samples = 16_000) =>
+        new(new float[samples], DateTime.UtcNow.AddSeconds(-1), DateTime.UtcNow, RecordingMode.Hold);
+
+    private static async Task<T> WaitFor<T>(Func<T?> probe, TimeSpan? timeout = null) where T : class
+    {
+        var deadline = DateTime.UtcNow + (timeout ?? TimeSpan.FromSeconds(5));
+        while (DateTime.UtcNow < deadline)
+        {
+            if (probe() is { } value)
+            {
+                return value;
+            }
+
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+
+        throw new TimeoutException("The pipeline did not produce a result in time.");
+    }
+
+    [Fact]
+    public async Task AJobIsTranscribedCleanedAndPasted()
+    {
+        var paster = new FakePaster();
+        await using var pipeline = new DictationPipeline(
+            new FakeAsr("um, I think we should ship it."), paster, () => new AppSettings());
+
+        pipeline.Enqueue(Job());
+
+        var result = await WaitFor(() => paster.Pasted.TryPeek(out var text) ? text : null);
+
+        Assert.Equal("I think we should ship it.", result);
+    }
+
+    [Fact]
+    public async Task RulesCleanupCanBeTurnedOff()
+    {
+        var paster = new FakePaster();
+        var settings = new AppSettings { RulesCleanupEnabled = false, LlmCleanupEnabled = false };
+        await using var pipeline = new DictationPipeline(
+            new FakeAsr("um, I think we should ship it."), paster, () => settings);
+
+        pipeline.Enqueue(Job());
+
+        var result = await WaitFor(() => paster.Pasted.TryPeek(out var text) ? text : null);
+
+        Assert.Equal("um, I think we should ship it.", result);
+    }
+
+    [Fact]
+    public async Task AnEmptyTranscriptPastesNothingAndSaysSo()
+    {
+        var paster = new FakePaster();
+        PipelineNotice? notice = null;
+        await using var pipeline = new DictationPipeline(new FakeAsr("   "), paster, () => new AppSettings());
+        pipeline.Notice += value => notice = value;
+
+        pipeline.Enqueue(Job());
+
+        await WaitFor(() => notice is null ? null : (object)notice);
+
+        Assert.Equal(PipelineNotice.NothingHeard, notice);
+        Assert.Empty(paster.Pasted);
+    }
+
+    [Fact]
+    public async Task ATranscriptOfNothingButFillerCountsAsNothingHeard()
+    {
+        var paster = new FakePaster();
+        PipelineNotice? notice = null;
+        await using var pipeline = new DictationPipeline(new FakeAsr("Um, uh."), paster, () => new AppSettings());
+        pipeline.Notice += value => notice = value;
+
+        pipeline.Enqueue(Job());
+
+        await WaitFor(() => notice is null ? null : (object)notice);
+
+        Assert.Equal(PipelineNotice.NothingHeard, notice);
+        Assert.Empty(paster.Pasted);
+    }
+
+    [Fact]
+    public async Task JobsArePastedInTheOrderTheyWereQueued()
+    {
+        var paster = new FakePaster();
+        await using var pipeline = new DictationPipeline(
+            new FakeAsr("One.", "Two.", "Three."), paster, () => new AppSettings());
+
+        pipeline.Enqueue(Job());
+        pipeline.Enqueue(Job());
+        pipeline.Enqueue(Job());
+
+        await WaitFor(() => paster.Pasted.Count == 3 ? "done" : null);
+
+        Assert.Equal(["One.", "Two.", "Three."], paster.Pasted.ToArray());
+    }
+
+    [Fact]
+    public async Task TheQueueDepthRisesAndFallsBackToZero()
+    {
+        var paster = new FakePaster();
+        var depths = new ConcurrentQueue<int>();
+        await using var pipeline = new DictationPipeline(
+            new FakeAsr("One.", "Two."), paster, () => new AppSettings());
+        pipeline.QueueDepthChanged += depths.Enqueue;
+
+        pipeline.Enqueue(Job());
+        pipeline.Enqueue(Job());
+
+        await WaitFor(() => paster.Pasted.Count == 2 && pipeline.QueueDepth == 0 ? "done" : null);
+
+        Assert.Contains(depths, depth => depth >= 1);
+        Assert.Equal(0, pipeline.QueueDepth);
+    }
+
+    [Fact]
+    public async Task TheNoTextFieldOutcomeIsReported()
+    {
+        var paster = new FakePaster { Outcome = PasteOutcome.NoTextField };
+        PipelineNotice? notice = null;
+        await using var pipeline = new DictationPipeline(new FakeAsr("Hello there."), paster, () => new AppSettings());
+        pipeline.Notice += value => notice = value;
+
+        pipeline.Enqueue(Job());
+
+        await WaitFor(() => notice is null ? null : (object)notice);
+
+        Assert.Equal(PipelineNotice.NoTextField, notice);
+    }
+
+    [Fact]
+    public async Task TheAdminWindowOutcomeIsReported()
+    {
+        var paster = new FakePaster { Outcome = PasteOutcome.AdminWindow };
+        PipelineNotice? notice = null;
+        await using var pipeline = new DictationPipeline(new FakeAsr("Hello there."), paster, () => new AppSettings());
+        pipeline.Notice += value => notice = value;
+
+        pipeline.Enqueue(Job());
+
+        await WaitFor(() => notice is null ? null : (object)notice);
+
+        Assert.Equal(PipelineNotice.AdminWindow, notice);
+    }
+
+    [Fact]
+    public async Task AFailingJobDoesNotStopTheQueue()
+    {
+        var paster = new FakePaster();
+        var asr = new FakeAsr("Second one.") { ThrowOnTranscribe = new InvalidOperationException("boom") };
+        await using var pipeline = new DictationPipeline(asr, paster, () => new AppSettings());
+
+        pipeline.Enqueue(Job());
+        asr.ThrowOnTranscribe = null;
+        pipeline.Enqueue(Job());
+
+        var result = await WaitFor(() => paster.Pasted.TryPeek(out var text) ? text : null);
+
+        Assert.Equal("Second one.", result);
+    }
+
+    [Fact]
+    public async Task TheResultCarriesEveryStageOfTheText()
+    {
+        var paster = new FakePaster();
+        DictationResult? result = null;
+        await using var pipeline = new DictationPipeline(
+            new FakeAsr("um, ship it on friday."), paster, () => new AppSettings());
+        pipeline.JobCompleted += value => result = value;
+
+        pipeline.Enqueue(Job());
+
+        var completed = await WaitFor(() => result);
+
+        Assert.Equal("um, ship it on friday.", completed.RawText);
+        Assert.Equal("Ship it on friday.", completed.RulesText);
+        Assert.Equal("Ship it on friday.", completed.FinalText);
+        Assert.Null(completed.LlmText);
+        Assert.False(completed.LlmRejectedBySafetyNet);
+    }
+
+    [Fact]
+    public async Task TheWholeRecordingIsHandedToTheEngineInOnePass()
+    {
+        var paster = new FakePaster();
+        var asr = new FakeAsr("Hello.");
+        await using var pipeline = new DictationPipeline(asr, paster, () => new AppSettings());
+
+        pipeline.Enqueue(Job(samples: 48_000));
+
+        await WaitFor(() => paster.Pasted.Count == 1 ? "done" : null);
+
+        Assert.Equal([48_000], asr.SampleCounts);
+    }
+}

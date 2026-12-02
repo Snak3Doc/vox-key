@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>VoxKey.Core</RootNamespace>
+    <AssemblyName>VoxKey.Core</AssemblyName>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="NAudio" Version="3.3.0" />
+    <PackageReference Include="org.k2fsa.sherpa.onnx" Version="2.0.1" />
+    <PackageReference Include="LLamaSharp" Version="0.30.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Cleanup\Prompts\Light.txt" />
+  </ItemGroup>
+
+</Project>

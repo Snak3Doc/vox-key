@@ -1,0 +1,64 @@
+// Low-level keyboard hook
+SetWindowsHookEx
+UnhookWindowsHookEx
+CallNextHookEx
+KBDLLHOOKSTRUCT
+WINDOWS_HOOK_ID
+WM_KEYDOWN
+WM_KEYUP
+WM_SYSKEYDOWN
+WM_SYSKEYUP
+WM_QUIT
+
+// Hook-thread message loop
+GetMessage
+TranslateMessage
+DispatchMessage
+PostThreadMessage
+PostQuitMessage
+GetCurrentThreadId
+
+// Synthetic input for Ctrl+V
+SendInput
+INPUT
+KEYBDINPUT
+GetAsyncKeyState
+MapVirtualKey
+VIRTUAL_KEY
+INPUT_TYPE
+KEYBD_EVENT_FLAGS
+MAP_VIRTUAL_KEY_TYPE
+
+// Foreground window / paste target checks
+GetForegroundWindow
+GetClassName
+GetWindowThreadProcessId
+OpenProcess
+GetCurrentProcess
+OpenProcessToken
+GetTokenInformation
+TOKEN_MANDATORY_LABEL
+GetSidSubAuthority
+GetSidSubAuthorityCount
+SECURITY_MANDATORY_MEDIUM_RID
+SECURITY_MANDATORY_HIGH_RID
+
+// Clipboard
+GetClipboardSequenceNumber
+
+// Overlay window styles and placement
+GetWindowLong
+SetWindowLong
+GetWindowLongPtr
+SetWindowLongPtr
+WINDOW_EX_STYLE
+SetWindowPos
+HWND_TOPMOST
+MonitorFromWindow
+GetMonitorInfo
+MONITORINFO
+GetDpiForMonitor
+
+// Dark title bar
+DwmSetWindowAttribute
+DWMWINDOWATTRIBUTE

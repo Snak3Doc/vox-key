@@ -1,0 +1,14 @@
+<Application xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="VoxKey.UiPreview.PreviewApp"
+             ShutdownMode="OnExplicitShutdown">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <!-- VoxKey's own dictionaries, pulled in from the referenced assembly. -->
+                <ResourceDictionary Source="pack://application:,,,/VoxKey;component/Themes/Light.xaml" />
+                <ResourceDictionary Source="pack://application:,,,/VoxKey;component/Themes/Shared.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

@@ -1,0 +1,50 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- Light palette. Keys are shared with Dark.xaml; every consumer uses DynamicResource
+         so a swap at runtime repaints every open window. -->
+
+    <Color x:Key="Color.Accent">#FF0F6CBD</Color>
+
+    <SolidColorBrush x:Key="Brush.Window.Background" Color="#FFF3F3F3" />
+    <SolidColorBrush x:Key="Brush.Surface" Color="#FFFFFFFF" />
+    <SolidColorBrush x:Key="Brush.Surface.Border" Color="#FFE5E5E5" />
+
+    <SolidColorBrush x:Key="Brush.Text.Primary" Color="#FF1A1A1A" />
+    <SolidColorBrush x:Key="Brush.Text.Secondary" Color="#FF5D5D5D" />
+    <SolidColorBrush x:Key="Brush.Text.Disabled" Color="#FFA0A0A0" />
+
+    <SolidColorBrush x:Key="Brush.Control.Background" Color="#FFFBFBFB" />
+    <SolidColorBrush x:Key="Brush.Control.Hover" Color="#FFF0F0F0" />
+    <SolidColorBrush x:Key="Brush.Control.Pressed" Color="#FFE6E6E6" />
+    <SolidColorBrush x:Key="Brush.Control.Border" Color="#FFCCCCCC" />
+    <SolidColorBrush x:Key="Brush.Control.Disabled" Color="#FFF5F5F5" />
+
+    <SolidColorBrush x:Key="Brush.Accent" Color="#FF0F6CBD" />
+    <SolidColorBrush x:Key="Brush.Accent.Hover" Color="#FF115EA3" />
+    <SolidColorBrush x:Key="Brush.Accent.Pressed" Color="#FF0C4A7E" />
+    <SolidColorBrush x:Key="Brush.Accent.Foreground" Color="#FFFFFFFF" />
+
+    <SolidColorBrush x:Key="Brush.Danger" Color="#FFC42B1C" />
+    <SolidColorBrush x:Key="Brush.Success" Color="#FF0F7B0F" />
+    <SolidColorBrush x:Key="Brush.Warning" Color="#FF9D5D00" />
+
+    <SolidColorBrush x:Key="Brush.Meter.Track" Color="#FFDCDCDC" />
+
+    <SolidColorBrush x:Key="Brush.Chip.Background" Color="#FFEDEDED" />
+    <SolidColorBrush x:Key="Brush.Chip.Border" Color="#FFD6D6D6" />
+
+    <SolidColorBrush x:Key="Brush.Menu.Background" Color="#FFFAFAFA" />
+    <SolidColorBrush x:Key="Brush.Menu.Border" Color="#FFD8D8D8" />
+    <SolidColorBrush x:Key="Brush.Menu.Hover" Color="#FFEDEDED" />
+
+    <SolidColorBrush x:Key="Brush.Overlay.Background" Color="#FAFBFBFB" />
+    <SolidColorBrush x:Key="Brush.Overlay.Border" Color="#22000000" />
+    <SolidColorBrush x:Key="Brush.Overlay.Foreground" Color="#FF1A1A1A" />
+    <SolidColorBrush x:Key="Brush.Overlay.Bar" Color="#FF0F6CBD" />
+    <SolidColorBrush x:Key="Brush.Overlay.Bar.Idle" Color="#33000000" />
+
+    <Color x:Key="Color.Overlay.Shadow">#FF000000</Color>
+    <system:Boolean xmlns:system="clr-namespace:System;assembly=System.Runtime" x:Key="Theme.IsDark">False</system:Boolean>
+
+</ResourceDictionary>
