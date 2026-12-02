@@ -50,6 +50,12 @@ text in about a second (ASR ~250 ms on the CPU, AI cleanup ~700 ms on the GPU). 
 hands-free, Esc-cancel, shortcut passthrough and the no-text-field fallback are all verified
 by hand; see [docs/TESTING.md](docs/TESTING.md) for what is checked and what is left.
 
+**Known limitation:** VoxKey does not respond while an administrator window has focus — not
+even the overlay. Windows does not deliver keystrokes to a normal app's keyboard hook when an
+elevated window is in front, so the hotkey is never seen. Running VoxKey as administrator
+would fix it at the cost of a UAC prompt on every launch; see
+[docs/DECISIONS.md](docs/DECISIONS.md) entry 24.
+
 Not done: the rest of the manual app matrix (other editors, elevated windows, multi-monitor
 DPI, the 5-minute cap) and compiling the installer, which needs Inno Setup.
 

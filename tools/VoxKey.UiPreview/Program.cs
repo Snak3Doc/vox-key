@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using VoxKey.App.Interop;
 using VoxKey.App.Services;
 using VoxKey.App.ViewModels;
 using VoxKey.App.Views;
@@ -30,6 +31,11 @@ internal static class Program
         if (args.Length > 0 && args[0] == "clipboard")
         {
             return ClipboardCheck();
+        }
+
+        if (args.Length > 0 && args[0] == "elevation")
+        {
+            return ElevationProbe(args.Length > 1 && int.TryParse(args[1], out var n) ? n : 15);
         }
 
         var outputDirectory = args.Length > 0
@@ -88,6 +94,40 @@ internal static class Program
         }
 
         Console.WriteLine(outputDirectory);
+        return 0;
+    }
+
+    /// <summary>
+    /// Reports, once a second, what the paste step thinks of whatever window currently has
+    /// focus. Used to verify the elevation check against a real elevated window, which cannot
+    /// be done from a unit test.
+    /// </summary>
+    private static int ElevationProbe(int seconds)
+    {
+        var log = new VoxKey.Core.Logging.NullLog();
+        Console.WriteLine($"Probing the foreground window once a second for {seconds}s.");
+        Console.WriteLine("Click the window you want checked; this tool does not need focus.");
+        Console.WriteLine();
+        Console.WriteLine($"{"class",-28} {"no-text-field",-14} elevated");
+
+        var seen = new HashSet<string>();
+
+        for (var i = 0; i < seconds; i++)
+        {
+            var window = ForegroundWindowInfo.Current();
+            var className = ForegroundWindowInfo.GetClassName(window) ?? "(none)";
+            var nonText = ForegroundWindowInfo.IsNonTextWindow(window);
+            var elevated = ForegroundWindowInfo.IsElevatedRelativeToUs(window, log);
+
+            var line = $"{className,-28} {nonText,-14} {elevated}";
+            if (seen.Add(line))
+            {
+                Console.WriteLine(line);
+            }
+
+            Thread.Sleep(1000);
+        }
+
         return 0;
     }
 

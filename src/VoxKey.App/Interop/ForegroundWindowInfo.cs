@@ -22,6 +22,8 @@ internal static class ForegroundWindowInfo
         "Shell_SecondaryTrayWnd", // the taskbar on other monitors
     };
 
+    private const int AccessDenied = 5; // ERROR_ACCESS_DENIED
+
     internal static HWND Current() => PInvoke.GetForegroundWindow();
 
     /// <summary>True for the desktop, the taskbar, or no foreground window at all.</summary>
@@ -69,12 +71,9 @@ internal static class ForegroundWindowInfo
 
         if (process is null || process.IsInvalid)
         {
-            const int accessDenied = 5; // ERROR_ACCESS_DENIED
             var error = Marshal.GetLastWin32Error();
-            if (error == accessDenied)
+            if (error == AccessDenied)
             {
-                // A medium-integrity process cannot open a high-integrity one. That refusal is
-                // itself the answer.
                 return true;
             }
 
@@ -82,20 +81,47 @@ internal static class ForegroundWindowInfo
             return false;
         }
 
-        var theirs = TryGetIntegrityLevel(process, log);
+        // PROCESS_QUERY_LIMITED_INFORMATION is granted across integrity levels on purpose, so
+        // opening an elevated process succeeds and tells us nothing. Reading its *token* is
+        // what gets refused, and that refusal is the answer the spec means by "the process
+        // can't be opened for that reason" (§6.5).
+        var theirs = TryGetIntegrityLevel(process, log, out var denied);
+        if (denied)
+        {
+            return true;
+        }
+
         if (theirs is null)
         {
             return false;
         }
 
-        var ours = TryGetIntegrityLevel(PInvoke.GetCurrentProcess_SafeHandle(), log) ?? PInvoke.SECURITY_MANDATORY_MEDIUM_RID;
+        var ours = TryGetIntegrityLevel(PInvoke.GetCurrentProcess_SafeHandle(), log, out _)
+                   ?? PInvoke.SECURITY_MANDATORY_MEDIUM_RID;
+
         return theirs > ours;
     }
 
-    private static unsafe uint? TryGetIntegrityLevel(SafeHandle process, IAppLog log)
+    /// <summary>
+    /// Reads a process's integrity level. <paramref name="accessDenied"/> is set when the
+    /// token could not be opened because the target outranks us, which is itself conclusive.
+    /// </summary>
+    private static unsafe uint? TryGetIntegrityLevel(SafeHandle process, IAppLog log, out bool accessDenied)
     {
+        accessDenied = false;
+
         if (!PInvoke.OpenProcessToken(process, TOKEN_ACCESS_MASK.TOKEN_QUERY, out var token))
         {
+            var error = Marshal.GetLastWin32Error();
+            if (error == AccessDenied)
+            {
+                accessDenied = true;
+            }
+            else
+            {
+                log.Warn($"Could not open the foreground process token (Win32 error {error}).");
+            }
+
             return null;
         }
 

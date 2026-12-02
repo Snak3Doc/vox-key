@@ -114,6 +114,10 @@ Driven by hand; timings read back from the log, which never contains transcript 
 | Push-to-talk into Notepad | pass — 4.0 s audio: ASR 249 ms, AI 783 ms, pasted (~1.03 s end to end) |
 | Second dictation | pass — 4.1 s audio: ASR 253 ms, AI 676 ms, pasted (~0.93 s) |
 | Hands-free (double-tap, single tap to stop) | pass |
+| Microphone unplugged mid-recording | pass — "Microphone disconnected", and dictation works again on reconnect |
+| Dictations back to back, including long ones | pass — each cleared in ~0.9 s, so the queue never backed up |
+| Short dictations skip the LLM (under four words) | pass — 0.3–1.3 s clips returned in 53–126 ms, rules only |
+| Discord, Chrome address bar | pass |
 | Esc cancels mid-recording, nothing pasted | pass |
 | Right Ctrl+C passes through, no stray paste | pass |
 | Desktop focused → "No text field – copied" | pass — detected, text left on the clipboard |
@@ -132,7 +136,13 @@ the backlog rather than left open.
 ### Still to do
 
 - [ ] Word, Chrome/Edge text fields, VS Code, Discord/Slack (Electron), Windows Terminal
-- [ ] An elevated Command Prompt → expect "Admin window – copied"
+- [x] An elevated Command Prompt → **nothing happens at all**, not even the overlay. This is
+      UIPI, not a defect: a normal app's keyboard hook never sees input bound for an elevated
+      window. Documented as a limitation (decision 24). It did expose a real bug in the
+      elevation check, now fixed (decision 25).
+- [ ] Verify the fixed elevation check: dictate into Notepad, then click an elevated window
+      while "Tidying…" shows → expect "Admin window – copied" and the text left on the
+      clipboard. `VoxKey.UiPreview elevation` prints the verdict for the focused window.
 - [ ] Two monitors, at 100% and 150% DPI
 - [ ] Light and dark themes, and switching Windows' theme while running
 - [ ] Three dictations queued in quick succession

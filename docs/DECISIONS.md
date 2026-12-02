@@ -222,3 +222,47 @@ insufficient.
 Hand-testing found no clipped first syllables, so the fallback is unnecessary and the stretch
 goal can be closed rather than carried. Had capture started at the 250 ms mark instead, the
 first word would have been cut every time.
+
+## 24. VoxKey cannot respond at all while an elevated window has focus (§3.14, §11)
+
+Hand-testing found something the spec did not anticipate. §11 lists pasting into elevated
+windows as unsupported, with "clipboard + notice" as the fallback, which assumes the hotkey
+still works and only the paste fails.
+
+It does not work at all. A `WH_KEYBOARD_LL` hook installed by a medium-integrity process is
+skipped for input destined for a higher-integrity window — User Interface Privilege Isolation,
+working as designed. VoxKey runs `asInvoker`, because §2 and §10 step 27 chose a per-user
+install with no admin rights, so while an admin window has focus it never receives the hotkey:
+no recording, no overlay, no notice.
+
+The three ways out were all rejected:
+
+- **Run VoxKey elevated.** Works, but forces a UAC prompt at every launch, breaks the
+  no-admin install, stops `Start with Windows` working through the HKCU Run key, and puts a
+  system-wide keyboard hook inside an administrator process. A large security cost for
+  dictating into a terminal.
+- **`uiAccess="true"`.** The documented middle path, and the right one in principle, but it
+  requires an Authenticode-signed binary installed under Program Files. §2 ships unsigned on
+  purpose.
+- **Accept and document.** Chosen.
+
+So §3.14's "Admin window – copied" is reachable only by the other route: dictate into an
+ordinary window, then switch to an elevated one while the job is still processing, which
+§6.5's "paste wherever focus is now" explicitly allows. Decision 25 is about getting that
+route right.
+
+## 25. The elevation check was reading a refusal that never came (§6.5)
+
+§6.5 says to treat a foreground process whose token cannot be read as elevated. The original
+code looked for `ERROR_ACCESS_DENIED` from `OpenProcess` — but
+`PROCESS_QUERY_LIMITED_INFORMATION` is *granted* across integrity levels by design, so that
+call succeeds against an elevated process and reveals nothing. The refusal arrives one step
+later, from `OpenProcessToken`, and that was being treated as "could not determine" and so as
+"not elevated".
+
+The effect: VoxKey would fire Ctrl+V at a window that ignores it under UIPI, show no notice,
+and then restore the clipboard 150 ms later — losing the dictation silently. `TryGetIntegrityLevel`
+now reports access-denied distinctly and the caller treats it as elevated.
+
+This cannot be covered by a unit test, since it needs a real elevated process, so
+`VoxKey.UiPreview elevation` prints the paste step's verdict for whatever window has focus.
