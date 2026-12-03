@@ -6,7 +6,7 @@
 dotnet test --solution VoxKey.slnx
 ```
 
-312 tests, all in `tests/VoxKey.Tests`. They cover the parts the spec's §12 called out as
+313 tests, all in `tests/VoxKey.Tests`. They cover the parts the spec's §12 called out as
 the testing focus, plus the pieces that turned out to be easy to get wrong:
 
 | Area | What is covered |
@@ -33,6 +33,38 @@ dotnet run --project tools/VoxKey.Spike -- gpu       # NVML: name, VRAM, CUDA ve
 dotnet run --project tools/VoxKey.Spike -- devices   # capture endpoints with their IDs
 dotnet run --project tools/VoxKey.Spike -- record 3  # record 3s, print sample count and dBFS
 ```
+
+### Is GPU speech-to-text worth it on this card?
+
+```powershell
+dotnet run --project tools/VoxKey.Spike -- gpuspeech
+```
+
+Downloads nothing. It reports what the VRAM gate makes of the card, whether a CUDA speech
+runtime exists for its architecture at all, what the Settings override would fetch and where
+it would go, and what the VRAM arithmetic predicts — ending in a plain verdict. On the 6 GB
+RTX 3060 this was built on:
+
+```
+  VRAM 6,144 MiB vs the 10,240 MiB gate       : under
+  => VoxKey would run speech on               : the CPU
+
+Would download:
+    2,397 MB  parakeet-tdt-0.6b-v2-fp32    MISSING
+      846 MB  cuda13-speech                MISSING
+
+     6,076 MiB  of 6,144 MiB, leaving 68 MiB
+
+  VERDICT: do not. A card with 15 MiB spare was measured taking 4.9 s per
+           cleanup instead of 0.5 s. Leave speech on the CPU.
+```
+
+Add `--install` to actually fetch the pieces and load-test the model. That checks the thing
+the arithmetic cannot: whether it ends up in VRAM. sherpa-onnx's CPU build accepts
+`provider="cuda"`, prints "Fallback to cpu!" and carries on, so the command verifies the VRAM
+grew rather than trusting the provider name, then decodes a clip so cuDNN's convolutions are
+exercised and not just the allocation. This is the first thing to run on a card above the
+gate, since none of that path has run on real hardware here.
 
 ## End-to-end checks with real models
 

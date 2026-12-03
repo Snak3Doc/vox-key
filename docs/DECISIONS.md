@@ -483,7 +483,7 @@ A card with room makes it a clear win. VoxKey now decides per machine:
 | VRAM | Speech-to-text | Extra first-run download |
 |---|---|---|
 | < 10 GB | int8 on the CPU, 205 ms | none |
-| ≥ 10 GB | fp32 on the GPU, 33 ms | fp32 export (2.4 GB) + sherpa-onnx CUDA build and cuDNN (~1.2 GB) |
+| ≥ 10 GB | fp32 on the GPU, 33 ms | fp32 export (2.3 GB) + sherpa-onnx CUDA build and cuDNN (0.8 GB on CUDA 13, 1.3 GB on CUDA 12) |
 
 **Why 10 GB and not 8.** The two models are 2,701 MiB and 3,375 MiB of weights, 6,076 MiB
 before a single compute buffer. An 8 GB card would clear that with ~2 GB spare; the 2B
@@ -517,8 +517,8 @@ It is deliberately not a free-for-all. The toggle is disabled on a card that cle
 anyway (nothing to override) and on an architecture with no CUDA speech runtime, where turning
 it on could only mislead — `CudaCatalog.CanRunGpuSpeech` is a hard capability check that the
 override does not get to skip, so a Kepler card stays on the CPU however the setting is left.
-It takes effect at startup rather than instantly, because switching may mean a 3.6 GB
-download, and the log says plainly when the GPU path was forced rather than chosen, so a
+It takes effect at startup rather than instantly, because switching may mean a 3.2 GB
+download (3.6 GB on a CUDA 12 card, whose speech runtime is larger), and the log says plainly when the GPU path was forced rather than chosen, so a
 "why did cleanup get slow" report has the answer in it.
 
 One trap had to be closed. Cancelling a first-run download normally exits VoxKey, which is
@@ -528,6 +528,14 @@ tray or Settings exist, so the next launch asks again, and there is no way back 
 checkbox to undo it. When everything VoxKey actually needs is already on disk and the only
 thing cancelled was the optional GPU speech path, it turns the setting back off, says so in
 the log, and starts normally on the CPU.
+
+**There is a way to check before committing.** `VoxKey.Spike gpuspeech` reports what the gate
+makes of the card, exactly what the override would download and where, and what the VRAM
+arithmetic predicts, without fetching anything. With `--install` it fetches the pieces, loads
+the full-precision model, and verifies it really is in VRAM — sherpa-onnx's CPU build accepts
+`provider="cuda"` and silently falls back, so the VRAM delta is the only honest check — then
+decodes a clip so the answer covers the convolutions cuDNN is needed for rather than just the
+allocation. On the 6 GB card here it correctly says not to.
 
 **Untested on real hardware.** Nobody on this project has a 10 GB card. The fp32-on-GPU and
 VRAM numbers are measured, but the cuDNN download, the Pascal path and the whole gate above

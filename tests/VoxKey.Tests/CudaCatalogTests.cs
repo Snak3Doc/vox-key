@@ -227,4 +227,21 @@ public sealed class CudaCatalogTests
         Assert.True(CudaCatalog.CanRunGpuSpeech(small));
         Assert.False(CudaCatalog.SupportsGpuSpeech(small));
     }
+
+    [Fact]
+    public void TheGpuSpeechDownloadIsNotOneFigureForBothBackends()
+    {
+        // Quoting a single "about 3.6 GB" in the UI was wrong for CUDA 13 by 400 MB. The
+        // two differ because CUDA 12's sherpa build and cuDNN are both larger.
+        var thirteen = ModelCatalog.ParakeetGpu.TotalBytes + CudaCatalog.Cuda13.SpeechBytes;
+        var twelve = ModelCatalog.ParakeetGpu.TotalBytes + CudaCatalog.Cuda12.SpeechBytes;
+
+        Assert.True(twelve > thirteen, "CUDA 12's speech runtime should be the larger download");
+        Assert.True(twelve - thirteen > 256L * 1024 * 1024,
+            "the gap is big enough that one quoted figure cannot stand for both");
+
+        // Sanity-check the magnitudes the docs and the Settings text quote.
+        Assert.InRange(thirteen / (1024.0 * 1024 * 1024), 3.0, 3.4);
+        Assert.InRange(twelve / (1024.0 * 1024 * 1024), 3.4, 3.9);
+    }
 }

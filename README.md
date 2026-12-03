@@ -18,8 +18,8 @@ See [resources/SPEC.md](resources/SPEC.md) for the full specification this imple
   rather than half a second — see [docs/MODELS.md](docs/MODELS.md)
 - 10 GB+ VRAM puts **speech-to-text on the GPU too**, which is 6x faster (33 ms against
   205 ms). VoxKey decides this per machine and fetches the full-precision model and
-  sherpa-onnx's CUDA build on first run — about 3.6 GB extra, so cards below the threshold
-  are not asked to download it. Settings has a **Run speech-to-text on the GPU** toggle that
+  sherpa-onnx's CUDA build on first run — 3.2 GB extra on a CUDA 13 card, 3.6 GB on CUDA 12,
+  so cards below the threshold are not asked to download it. Settings has a **Run speech-to-text on the GPU** toggle that
   overrides the threshold on a card that can run it but was judged too small — an 8 GB card,
   say. See [docs/DECISIONS.md](docs/DECISIONS.md) entry 34
 - [.NET 10 SDK](https://dotnet.microsoft.com/download) to build
@@ -66,9 +66,9 @@ It is unsigned, so the first person to run it sees SmartScreen's "More info → 
 |---|---|
 | `src/VoxKey.Core` | Everything testable without a UI: settings, the hotkey state machine, audio capture, cleanup rules, the LLM safety net, the job pipeline, model downloads, GPU detection |
 | `src/VoxKey.App` | WPF: tray icon, overlay pill, Settings, dialogs, the keyboard hook, paste mechanics, theming |
-| `tests/VoxKey.Tests` | xUnit v3 — 312 tests covering the state machine, cleanup rules, safety net, settings, downloads, CUDA backend selection, audio gating and chunking, and the pipeline |
+| `tests/VoxKey.Tests` | xUnit v3 — 313 tests covering the state machine, cleanup rules, safety net, settings, downloads, CUDA backend selection, audio gating and chunking, and the pipeline |
 | `tools/VoxKey.GpuCheck` | Tiny NVML probe the installer runs before copying any files |
-| `tools/VoxKey.Spike` | Developer smoke tests: list microphones, record a clip, query the GPU, re-pin model checksums, and run the whole model pipeline headlessly |
+| `tools/VoxKey.Spike` | Developer smoke tests: list microphones, record a clip, query the GPU, re-pin model checksums, dry-run the GPU speech path (`gpuspeech`), and run the whole model pipeline headlessly |
 | `tools/VoxKey.UiPreview` | Renders every window to PNG in both themes (Settings twice: at its shipping height and tall enough to show every section), checks the clipboard round-trip, and probes what the paste step makes of the focused window |
 
 ## Status
@@ -107,7 +107,8 @@ VRAM are both built and unit-tested but have never executed on hardware that wou
 — a GTX 1080 Ti is the intended first test of both. Each has a measured fallback (CPU cleanup,
 CPU speech) that VoxKey drops to when the GPU attempt does not verify. The Settings override
 exists so an 8 GB card can try the GPU speech path without a rebuild; whether it is a good
-idea there is genuinely unknown.
+idea there is genuinely unknown. `VoxKey.Spike gpuspeech` answers that on a given card
+without committing to the switch — see [docs/TESTING.md](docs/TESTING.md).
 
 Also outstanding: the remaining manual checks (VS Code, Slack, Windows Terminal, multi-monitor
 at mixed DPI, theme switching while running), and installing on a machine that has never had

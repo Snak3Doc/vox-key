@@ -17,6 +17,7 @@ using VoxKey.Core.Settings;
 //   dotnet run --project tools/VoxKey.Spike -- catalog <url> [url...]
 //   dotnet run --project tools/VoxKey.Spike -- models [parakeet|llm|all]
 //   dotnet run --project tools/VoxKey.Spike -- cudaruntime
+//   dotnet run --project tools/VoxKey.Spike -- gpuspeech [--install]
 //   dotnet run --project tools/VoxKey.Spike -- pipeline [seconds] [asrModelDir] [llmModelPath]
 //   dotnet run --project tools/VoxKey.Spike -- transcribe <file.wav> [asrModelDir] [llmModelPath]
 //   dotnet run --project tools/VoxKey.Spike -- cleanupset <cases.txt> [llmModelPath]
@@ -58,6 +59,9 @@ switch (command)
     case "cudaruntime":
         return await CudaRuntimeAsync();
 
+    case "gpuspeech":
+        return await GpuSpeechAsync(args.Contains("--install"));
+
     case "models":
         return await ModelsAsync(args.Length > 1 ? args[1] : "all");
 
@@ -69,7 +73,7 @@ switch (command)
         return 0;
 
     default:
-        Console.WriteLine("Usage: VoxKey.Spike <gpu|devices|record [seconds]|catalog <url>...|models [which]|cudaruntime|pipeline [seconds]|transcribe <file.wav>|cleanupset <cases.txt>|asrbench>");
+        Console.WriteLine("Usage: VoxKey.Spike <gpu|devices|record [seconds]|catalog <url>...|models [which]|cudaruntime|gpuspeech [--install]|pipeline [seconds]|transcribe <file.wav>|cleanupset <cases.txt>|asrbench>");
         return 1;
 }
 
@@ -548,6 +552,213 @@ static async Task<int> CudaRuntimeAsync()
         Console.WriteLine($"  {new FileInfo(path).Length / (1024.0 * 1024),8:N1} MB  {name}");
     }
 
+    return 0;
+}
+
+/// <summary>
+/// Dry-runs the GPU speech-to-text path (spec §12, decision 34). Reports what the shipped
+/// VRAM gate makes of this card, exactly what turning the Settings override on would
+/// download, and what the VRAM arithmetic predicts. With --install it fetches the pieces and
+/// then actually loads the full-precision model, so "would this work here" can be answered
+/// on a card nobody on the project owns without first committing to the switch.
+/// </summary>
+static async Task<int> GpuSpeechAsync(bool install)
+{
+    // Measured on an RTX 3060 Laptop (docs/MODELS.md); used only for the projection below.
+    const long Fp32SpeechVramMiB = 3_375;
+    const long CleanupVramMiB = 2_701;
+
+    var log = new ConsoleLog();
+    var gpuService = new GpuService(log);
+    var gpu = gpuService.Detect();
+
+    Console.WriteLine(gpu.Info is null ? "No GPU detected." : $"GPU:     {gpu.Info}");
+    if (gpu.Info is null)
+    {
+        return 1;
+    }
+
+    // ---- What the shipped logic makes of this card ----
+
+    var flavour = CudaCatalog.SelectFor(gpu.Info);
+    var canRun = CudaCatalog.CanRunGpuSpeech(gpu.Info);
+    var automatic = CudaCatalog.SupportsGpuSpeech(gpu.Info);
+    var settings = new SettingsService(log: log).Load();
+
+    Console.WriteLine($"Backend: {flavour?.Id ?? "none"}");
+    Console.WriteLine();
+    void Line(string label, string value) => Console.WriteLine($"  {label,-44}: {value}");
+
+    Line("CUDA speech runtime for this architecture", canRun ? "yes" : "NO");
+    Line($"VRAM {gpu.Info.TotalMemoryMiB:N0} MiB vs the {CudaCatalog.GpuSpeechVramThresholdMiB:N0} MiB gate",
+        automatic ? "over - on automatically" : "under");
+    Line("'Run speech-to-text on the GPU' setting", settings.ForceGpuSpeech ? "on" : "off");
+    Line("=> VoxKey would run speech on",
+        CudaCatalog.ShouldUseGpuSpeech(gpu.Info, settings.ForceGpuSpeech) ? "the GPU" : "the CPU");
+
+    if (!canRun)
+    {
+        Console.WriteLine();
+        Console.Error.WriteLine("This card cannot run speech on the GPU whatever the setting says: " +
+                                CudaCatalog.ExplainUnsupported(gpu.Info));
+        return 1;
+    }
+
+    // ---- What turning it on would cost ----
+
+    var downloads = new ModelDownloadService(log: log);
+    var runtime = new CudaRuntimeService(log: log);
+    var model = ModelCatalog.ParakeetGpu;
+
+    var modelInstalled = downloads.IsInstalled(model);
+    var runtimeInstalled = runtime.IsSpeechInstalled(flavour!);
+
+    var toFetch = (modelInstalled ? 0 : model.TotalBytes) + (runtimeInstalled ? 0 : flavour!.SpeechBytes);
+
+    static string Mb(long bytes) => $"{bytes / (1024.0 * 1024):N0} MB";
+
+    Console.WriteLine();
+    Console.WriteLine("Would download:");
+    Console.WriteLine($"  {Mb(model.TotalBytes),10}  {model.Id,-28} " +
+                      $"{(modelInstalled ? "already installed" : "MISSING")}");
+    Console.WriteLine($"  {Mb(flavour!.SpeechBytes),10}  {flavour.Id + "-speech",-28} " +
+                      $"{(runtimeInstalled ? "already installed" : "MISSING")}");
+    Console.WriteLine($"  {Mb(toFetch),10}  total still to fetch");
+    Console.WriteLine();
+    Console.WriteLine($"  model   -> {Path.Combine(downloads.ModelsDirectory, model.FolderName)}");
+    Console.WriteLine($"  runtime -> {runtime.SpeechDirectoryFor(flavour)}");
+
+    // ---- What the VRAM arithmetic says ----
+
+    var wantsLlm = gpu.SupportsLlmCleanup && settings.LlmCleanupEnabled;
+    var predicted = Fp32SpeechVramMiB + (wantsLlm ? CleanupVramMiB : 0);
+    var headroom = gpu.Info.TotalMemoryMiB - predicted;
+
+    Console.WriteLine();
+    Console.WriteLine("Projected VRAM (from this project's measurements, not from your card):");
+    Console.WriteLine($"  {Fp32SpeechVramMiB,8:N0} MiB  full-precision speech model");
+    if (wantsLlm)
+    {
+        Console.WriteLine($"  {CleanupVramMiB,8:N0} MiB  AI cleanup model");
+    }
+    Console.WriteLine($"  {predicted,8:N0} MiB  of {gpu.Info.TotalMemoryMiB:N0} MiB, leaving {headroom:N0} MiB");
+    Console.WriteLine();
+    Console.WriteLine(headroom switch
+    {
+        < 500 => "  VERDICT: do not. A card with 15 MiB spare was measured taking 4.9 s per\n" +
+                 "           cleanup instead of 0.5 s. Leave speech on the CPU.",
+        < 1_500 => "  VERDICT: risky. The one configuration measured near this much headroom\n" +
+                   "           (1,115 MiB) was fine, but that is a single data point.",
+        _ => "  VERDICT: should be comfortable - more headroom than any configuration\n" +
+             "           measured here that worked.",
+    });
+
+    if (!install)
+    {
+        Console.WriteLine();
+        Console.WriteLine(toFetch > 0
+            ? $"Dry run. Re-run with --install to fetch {Mb(toFetch)} and load-test the model."
+            : "Dry run. Everything is present; re-run with --install to load-test the model.");
+        return 0;
+    }
+
+    // ---- Fetch whatever is missing ----
+
+    if (!modelInstalled || !runtimeInstalled)
+    {
+        var lastLine = string.Empty;
+        var progress = new Progress<DownloadProgress>(update =>
+        {
+            var line = $"  {update.FileName,-24} {update.Fraction,7:P1}";
+            if (line == lastLine)
+            {
+                return;
+            }
+
+            lastLine = line;
+            Console.WriteLine(line);
+        });
+
+        try
+        {
+            if (!modelInstalled)
+            {
+                Console.WriteLine();
+                Console.WriteLine($"Downloading {model.DisplayName}…");
+                await downloads.DownloadAsync(model, progress);
+            }
+
+            if (!runtimeInstalled)
+            {
+                Console.WriteLine();
+                Console.WriteLine($"Downloading the {flavour.Id} speech runtime…");
+                await runtime.InstallSpeechAsync(flavour, progress);
+            }
+        }
+        catch (ModelDownloadException ex)
+        {
+            Console.Error.WriteLine($"FAILED: {ex.Message}");
+            return 1;
+        }
+    }
+
+    // ---- Does it actually land in VRAM? ----
+
+    Console.WriteLine();
+    Console.WriteLine("Loading the full-precision model on the GPU…");
+
+    long Used() => gpuService.TryGetMemoryUsage(out var used, out _) ? used : -1;
+
+    var before = Used();
+    var started = DateTime.UtcNow;
+
+    using var asr = new ParakeetService(
+        Path.Combine(downloads.ModelsDirectory, model.FolderName),
+        log: log)
+    {
+        CudaNativeDirectory = runtime.SpeechDirectoryFor(flavour),
+    };
+
+    asr.Load();
+    var elapsed = DateTime.UtcNow - started;
+
+    if (asr.Status != ModelStatus.Ready)
+    {
+        Console.Error.WriteLine($"FAILED to load (status {asr.Status}) - see the log above.");
+        return 1;
+    }
+
+    Console.WriteLine($"  provider {asr.Provider}, loaded in {elapsed.TotalSeconds:0.0}s, " +
+                      $"VRAM +{Used() - before:N0} MiB");
+
+    if (!asr.RunningOnGpu)
+    {
+        // The CPU build of sherpa-onnx accepts provider="cuda" and silently falls back, so
+        // "cuda" on its own proves nothing - the VRAM delta is the real check.
+        Console.Error.WriteLine();
+        Console.Error.WriteLine("The model did NOT end up in VRAM. VoxKey would fall back to the " +
+                                "int8 model on the CPU. Turning the setting on would gain nothing.");
+        return 1;
+    }
+
+    // One real decode, so the answer covers the convolutions cuDNN is actually needed for
+    // rather than just the allocation.
+    var samples = new float[AudioCaptureService.TargetSampleRate * 3];
+    var random = new Random(1);
+    for (var i = 0; i < samples.Length; i++)
+    {
+        samples[i] = (float)((random.NextDouble() - 0.5) * 0.002);
+    }
+
+    var decodeStarted = DateTime.UtcNow;
+    asr.Transcribe(samples);
+    Console.WriteLine($"  decoded 3.0s of audio in {(DateTime.UtcNow - decodeStarted).TotalMilliseconds:N0} ms");
+
+    Console.WriteLine();
+    Console.WriteLine("GPU speech-to-text works on this card. Turn on 'Run speech-to-text on " +
+                      "the GPU' in Settings and restart VoxKey to use it.");
+    Console.WriteLine("If AI cleanup becomes slow afterwards, that is the headroom problem - " +
+                      "turn it back off.");
     return 0;
 }
 

@@ -268,6 +268,21 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>
+    /// What switching on actually costs, from the catalog rather than a remembered figure —
+    /// it differs by backend (the CUDA 12 speech runtime is a good deal larger than 13's).
+    /// </summary>
+    private string GpuSpeechDownloadText
+    {
+        get
+        {
+            var speech = CudaCatalog.SelectFor(_gpu.Info)?.SpeechBytes ?? 0;
+            var bytes = ModelCatalog.ParakeetGpu.TotalBytes + speech;
+
+            return $"{bytes / (1024.0 * 1024 * 1024):0.#} GB";
+        }
+    }
+
     public string GpuSpeechHelperText
     {
         get
@@ -289,8 +304,9 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             }
 
             return _settings.ForceGpuSpeech
-                ? "On at your own risk — restart VoxKey to apply. The first run after that " +
-                  "downloads about 3.6 GB. If AI cleanup becomes slow, turn this back off."
+                ? $"On at your own risk — restart VoxKey to apply. The first run after that " +
+                  $"downloads about {GpuSpeechDownloadText}. If AI cleanup becomes slow, turn " +
+                  "this back off."
                 : $"Off: this card's {_gpu.Info!.VramText} is under the {threshold} this normally " +
                   "wants. Turning it on makes speech about 6x faster, but on a card with no " +
                   "headroom AI cleanup was measured going from 0.5 s to 4.9 s.";
