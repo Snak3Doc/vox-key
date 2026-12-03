@@ -136,6 +136,20 @@ testing shows clipping" — and no clipping was observed, which is what starting
 key-down rather than after the 250 ms hold threshold was for (§6.1). It can be dropped from
 the backlog rather than left open.
 
+### Installer
+
+Built with Inno Setup 6.7.3 and installed on the development machine: per-user install to
+`%LocalAppData%\Programs\VoxKey` with no admin prompt, Start-menu shortcuts, uninstaller,
+and cuBLAS correctly excluded from the payload. The installed copy loads Parakeet and reports
+`offloaded 33/33 layers to GPU`.
+
+Installing it is a required check, not a nicety: the first build shipped a CUDA backend
+missing `ggml-cpu.dll`, so AI cleanup silently never started. The build was clean and every
+test passed; only installing found it (decision 31).
+
+Still untested: installing on a machine that has never had VoxKey, where the first-run
+download has to fetch the models and cuBLAS from scratch.
+
 ### Still to do
 
 - [ ] Word, Chrome/Edge text fields, VS Code, Discord/Slack (Electron), Windows Terminal

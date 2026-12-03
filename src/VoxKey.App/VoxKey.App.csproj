@@ -91,4 +91,29 @@
           Condition="'@(SherpaCudaFile)' != '' And '@(CudaRedistFile)' != ''" />
   </Target>
 
+  <!--
+    The same completion, for `dotnet publish`. The Build-time target above writes to $(OutDir),
+    which publish does not copy from wholesale, so without this the published CUDA folder
+    ships without ggml-cpu.dll and llama.dll fails to load - the installer then produces an
+    app whose AI cleanup silently never starts. Found by installing the built installer and
+    watching it fail; worth keeping as its own target rather than folding into the one above,
+    because the two write to different folders.
+
+    cuBLAS is deliberately NOT published: the app downloads it on first run.
+  -->
+  <Target Name="CompleteCudaBackendOnPublish" AfterTargets="Publish" Condition="'$(OS)' == 'Windows_NT'">
+    <PropertyGroup>
+      <PublishedCudaDir>$(PublishDir)runtimes\win-x64\native\cuda13\</PublishedCudaDir>
+      <PublishedCpuDir>$(PublishDir)runtimes\win-x64\native\avx2\</PublishedCpuDir>
+    </PropertyGroup>
+
+    <Copy SourceFiles="$(PublishedCpuDir)ggml-cpu.dll"
+          DestinationFolder="$(PublishedCudaDir)"
+          SkipUnchangedFiles="true"
+          Condition="Exists('$(PublishedCudaDir)ggml.dll') And Exists('$(PublishedCpuDir)ggml-cpu.dll')" />
+
+    <Error Text="The published CUDA backend is missing ggml-cpu.dll; llama.dll will not load."
+           Condition="Exists('$(PublishedCudaDir)ggml.dll') And !Exists('$(PublishedCudaDir)ggml-cpu.dll')" />
+  </Target>
+
 </Project>

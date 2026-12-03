@@ -390,3 +390,23 @@ machinery to avoid sending.
 An earlier estimate in conversation put the bundled installer at about 15 MB. That was wrong
 by eight times: it accounted for cuBLAS and overlooked `ggml-cuda.dll`. The real figure is
 128.5 MB, measured.
+
+## 31. The published CUDA backend needed completing too (§10 step 27)
+
+Installing the built installer found a bug nothing else could. `CompleteCudaBackend` copies
+`ggml-cpu.dll` into the CUDA backend folder — `ggml.dll` imports it and the CUDA package does
+not ship it (decision, MODELS.md) — but that target runs `AfterTargets="Build"` and writes to
+`$(OutDir)`. `dotnet publish` writes somewhere else, so the published folder never got the
+file, and the installer shipped a CUDA backend that could not load.
+
+The symptom in the installed app: `Failed Loading ... ggml.dll`, then AI cleanup silently
+never starting. Every user would have had CPU-only cleanup at ten seconds a dictation, with
+one log line to explain it. The build was clean, 267 tests passed, and running from the build
+folder worked perfectly, because that folder *had* been completed.
+
+A second target now does the same for `$(PublishDir)`, and errors the build if the file is
+missing from a publish rather than letting it ship broken.
+
+The lesson is about where testing stops: "it works when I run it" and "it works when a user
+installs it" are different claims, and only the second one is the product. Everything about
+this bug lived in the gap between them.
