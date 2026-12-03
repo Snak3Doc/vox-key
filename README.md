@@ -11,6 +11,9 @@ See [resources/SPEC.md](resources/SPEC.md) for the full specification this imple
 - Windows 10 1809+ or Windows 11, x64
 - An NVIDIA GPU with a CUDA 12+ driver (the app refuses to start without one)
 - 6 GB+ VRAM for the optional AI cleanup pass; below that it runs with rule-based cleanup only
+- A CUDA 13 driver (580 series or newer) to run that cleanup **on the GPU**. On an older
+  driver it falls back to the CPU, which works but takes seconds per dictation rather than
+  half a second — see [docs/MODELS.md](docs/MODELS.md)
 - [.NET 10 SDK](https://dotnet.microsoft.com/download) to build
 
 ## Build and run
@@ -27,7 +30,7 @@ GPU (a 404 MB download from NVIDIA, checksum-verified). Skip it and everything s
 but AI cleanup runs on the CPU at roughly ten seconds per dictation instead of half a second
 — see [docs/MODELS.md](docs/MODELS.md).
 
-On first run VoxKey downloads its speech models (~3.4 GB) into
+On first run VoxKey downloads its speech models (~3.2 GB) into
 `%LocalAppData%\VoxKey\models`, verifying every file against a SHA-256 pinned in
 [`ModelCatalog.cs`](src/VoxKey.Core/Downloads/ModelCatalog.cs). Downloads resume if
 interrupted.
@@ -38,26 +41,43 @@ interrupted.
 |---|---|
 | `src/VoxKey.Core` | Everything testable without a UI: settings, the hotkey state machine, audio capture, cleanup rules, the LLM safety net, the job pipeline, model downloads, GPU detection |
 | `src/VoxKey.App` | WPF: tray icon, overlay pill, Settings, dialogs, the keyboard hook, paste mechanics, theming |
-| `tests/VoxKey.Tests` | xUnit v3 — 220 tests covering the state machine, cleanup rules, safety net, settings, downloads and the pipeline |
+| `tests/VoxKey.Tests` | xUnit v3 — 258 tests covering the state machine, cleanup rules, safety net, settings, downloads, audio gating and chunking, and the pipeline |
 | `tools/VoxKey.GpuCheck` | Tiny NVML probe the installer runs before copying any files |
 | `tools/VoxKey.Spike` | Developer smoke tests: list microphones, record a clip, query the GPU, re-pin model checksums, and run the whole model pipeline headlessly |
-| `tools/VoxKey.UiPreview` | Renders every window to PNG in both themes, so styling can be checked without clicking through the app |
+| `tools/VoxKey.UiPreview` | Renders every window to PNG in both themes, checks the clipboard round-trip, and probes what the paste step makes of the focused window |
 
 ## Status
 
-Working end to end on an RTX 3060 Laptop: a 4-second dictation goes from speech to pasted
-text in about a second (ASR ~250 ms on the CPU, AI cleanup ~700 ms on the GPU). Push-to-talk,
-hands-free, Esc-cancel, shortcut passthrough and the no-text-field fallback are all verified
-by hand; see [docs/TESTING.md](docs/TESTING.md) for what is checked and what is left.
+Working end to end on an RTX 3060 Laptop (6 GB, CUDA 13.4). A four-second dictation goes from
+speech to pasted text in about a second — ASR ~250 ms on the CPU, AI cleanup ~700 ms on the
+GPU, with 2.7 GB of VRAM in use.
+
+Verified by hand: push-to-talk, hands-free, Esc-cancel, shortcut passthrough, the
+no-text-field and admin-window fallbacks, microphone unplug and reconnect, back-to-back
+dictations, the five-minute hands-free cap, and Discord and Chrome as paste targets. Real use
+found five bugs that 258 unit tests did not, all since fixed:
+
+- the cleanup model reasoning out loud and blowing its token budget
+- the elevation check reading a refusal that never came, so text was pasted at a window that
+  ignored it and then lost
+- short silent taps pasting words the user never said ("Okay.", "Yeah.")
+- a hotkey release lost behind an elevated window, stranding the recording and swallowing the
+  next press
+- five-minute recordings taking 90 s to transcribe, because the encoder's cost is quadratic
+
+See [docs/TESTING.md](docs/TESTING.md) for what is checked and what is left, and
+[docs/DECISIONS.md](docs/DECISIONS.md) for why each call was made.
 
 **Known limitation:** VoxKey does not respond while an administrator window has focus — not
 even the overlay. Windows does not deliver keystrokes to a normal app's keyboard hook when an
 elevated window is in front, so the hotkey is never seen. Running VoxKey as administrator
-would fix it at the cost of a UAC prompt on every launch; see
-[docs/DECISIONS.md](docs/DECISIONS.md) entry 24.
+would fix it at the cost of a UAC prompt on every launch and a system-wide keyboard hook in
+an elevated process; that trade was declined. Starting a dictation in an ordinary window and
+*finishing* it with an admin window in focus does work: the text is left on the clipboard with
+an "Admin window – copied" notice. See [docs/DECISIONS.md](docs/DECISIONS.md) entries 24–25.
 
-Not done: the rest of the manual app matrix (other editors, elevated windows, multi-monitor
-DPI, the 5-minute cap) and compiling the installer, which needs Inno Setup.
+Not done: the remaining manual checks (VS Code, Slack, Windows Terminal, multi-monitor at
+mixed DPI, theme switching while running) and compiling the installer, which needs Inno Setup.
 
 ## Using it
 
@@ -70,6 +90,16 @@ DPI, the 5-minute cap) and compiling the installer, which needs Inno Setup.
 
 Left-click the tray icon for Settings; right-click for the status line, **Copy last
 transcription** and **Quit**.
+
+Two behaviours worth knowing about:
+
+- **Silence is never transcribed.** A clip needs at least 100 ms of audio above −50 dBFS, so
+  tapping the hotkey and saying nothing shows "Didn't catch that" rather than pasting a word
+  the engine guessed at.
+- **Long recordings are split at pauses.** Past 40 seconds the audio is cut into ~30-second
+  pieces at natural pauses and transcribed separately, which keeps a five-minute dictation to
+  roughly 19 seconds instead of 90. Cuts only ever land in silence; if you never pause, the
+  whole thing is transcribed in one go and simply takes longer.
 
 ## Where things are stored
 
