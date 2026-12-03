@@ -187,6 +187,33 @@ prompted transformation task with few-shot examples, the extra precision changes
 observable, so Q4_K_M stays: +749 MiB of VRAM and +900 MB of first-run download for no gain
 is not a trade worth making.
 
+### Long recordings are split, because Parakeet's cost is not linear
+
+Measured with `VoxKey.Spike asrbench`, warm medians, int8 on the CPU:
+
+| Audio | ASR | ms per second of audio |
+|---|---|---|
+| 3 s | 206 ms | 69 |
+| 10 s | 633 ms | 63 |
+| 30 s | 1,943 ms | 65 |
+| 60 s | 4,897 ms | 82 |
+| 120 s | 13,833 ms | 115 |
+| 300 s | ~63,000 ms | ~210 |
+
+Cost per second of audio is flat to about 30 s and then climbs steeply: the encoder's
+attention grows with the square of the sequence length, so a hundred times the audio costs
+far more than a hundred times the work. A real five-minute hands-free dictation took **90 s
+to transcribe and 12 s to clean** — a 103-second wait before any text appeared.
+
+`AudioChunker` therefore splits anything over 40 s into roughly 30-second pieces — the last
+point on the curve where the cost is still flat — and the transcripts are joined afterwards.
+Cuts land in the middle of the longest pause near each boundary, found with the same windowed
+RMS that `SpeechDetector` uses, so they never fall mid-word; if the speaker never pauses, a
+cut is forced anyway, because a rare clipped word beats quadratic cost.
+
+Ten pieces at 1,943 ms each is about **19 s instead of 63–90 s**. Short recordings, which is
+nearly all of them, are passed through untouched and are byte-for-byte unaffected.
+
 ### Using the GPU for ASR anyway
 
 ```powershell

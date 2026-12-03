@@ -153,9 +153,9 @@ public sealed class DictationPipeline : IAsyncDisposable
             return;
         }
 
-        // 1. Speech to text.
+        // 1. Speech to text, in pieces when the recording is long (see AudioChunker).
         var asrWatch = Stopwatch.StartNew();
-        var raw = _asr.Transcribe(job.Samples16kMono);
+        var raw = Transcribe(job.Samples16kMono);
         asrWatch.Stop();
 
         if (string.IsNullOrWhiteSpace(raw))
@@ -236,6 +236,45 @@ public sealed class DictationPipeline : IAsyncDisposable
             LlmRejectedBySafetyNet = rejected,
             LlmRejectionReason = rejectionReason,
         });
+    }
+
+    /// <summary>
+    /// Transcribes the recording, splitting a long one at pauses first. Short recordings go
+    /// through untouched, so the common path is exactly as it was.
+    /// </summary>
+    private string Transcribe(float[] samples)
+    {
+        var chunks = AudioChunker.Split(samples);
+
+        if (chunks.Count <= 1)
+        {
+            return _asr.Transcribe(samples);
+        }
+
+        _log.Info($"Transcribing {samples.Length / (double)AudioCaptureService.TargetSampleRate:0.0}s " +
+                  $"in {chunks.Count} pieces.");
+
+        var parts = new List<string>(chunks.Count);
+
+        foreach (var chunk in chunks)
+        {
+            var (offset, length) = chunk.GetOffsetAndLength(samples.Length);
+            if (length == 0)
+            {
+                continue;
+            }
+
+            var piece = new float[length];
+            Array.Copy(samples, offset, piece, 0, length);
+
+            var text = _asr.Transcribe(piece).Trim();
+            if (text.Length > 0)
+            {
+                parts.Add(text);
+            }
+        }
+
+        return string.Join(" ", parts);
     }
 
     /// <summary>

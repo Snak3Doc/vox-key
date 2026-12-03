@@ -320,3 +320,26 @@ where the key is believed held, since those are precisely the cases that need wa
 The general lesson, and the reason this is recorded rather than quietly patched: input state
 cached from a hook is a guess, not a fact, because the hook is not guaranteed to see every
 event. Anything derived from it needs a way back to the truth.
+
+## 28. Long recordings are transcribed in pieces (§3.3, §6.2)
+
+§3.3 allows hands-free recordings up to five minutes, and one was finally tried. It worked,
+and took 103 seconds to produce text: 90 s of transcription and 12 s of cleanup.
+
+Benchmarking across durations showed why. Parakeet's cost per second of audio is flat at
+about 65 ms up to 30 s, then rises — 82 at 60 s, 115 at 120 s, around 210 at 300 s — because
+the encoder's attention is quadratic in sequence length. Transcribing a long recording whole
+is the wrong shape of operation.
+
+`AudioChunker` splits anything over 40 s into ~30 s pieces, cutting in the middle of the
+longest pause near each boundary so a word is never clipped, and forcing a cut when the
+speaker does not pause at all. The pieces are transcribed in order and the transcripts
+joined. That is about 19 s for five minutes rather than 63–90 s.
+
+Two deliberate limits. Recordings at or under 40 s — nearly all of them — take exactly the
+old path, so the common case carries no risk from this. And the split is on silence rather
+than fixed offsets, because fixed offsets would cut mid-word and Parakeet would invent a
+plausible wrong word on each side of the join.
+
+The remaining cost for a five-minute dictation is then the LLM's ~12 s, which is a separate
+question: its 2,048-token context is close to full at that length.

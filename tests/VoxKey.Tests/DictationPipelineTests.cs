@@ -153,6 +153,40 @@ public sealed class DictationPipelineTests
     }
 
     [Fact]
+    public async Task ALongRecordingIsTranscribedInPiecesAndJoinedInOrder()
+    {
+        var paster = new FakePaster();
+        var asr = new FakeAsr("First part.", "Second part.", "Third part.",
+            "Fourth part.", "Fifth part.", "Sixth part.", "Seventh part.", "Eighth part.",
+            "Ninth part.", "Tenth part.", "Eleventh part.", "Twelfth part.");
+        var settings = new AppSettings { RulesCleanupEnabled = false, LlmCleanupEnabled = false };
+        await using var pipeline = new DictationPipeline(asr, paster, () => settings);
+
+        // Five minutes: well past the chunking threshold.
+        pipeline.Enqueue(Job(samples: 16_000 * 300));
+
+        var result = await WaitFor(() => paster.Pasted.TryPeek(out var text) ? text : null);
+
+        Assert.True(asr.SampleCounts.Count > 1, "a five-minute clip should reach the engine in pieces");
+        Assert.Equal(16_000 * 300, asr.SampleCounts.Sum());
+        Assert.StartsWith("First part. Second part.", result);
+    }
+
+    [Fact]
+    public async Task AShortRecordingStillReachesTheEngineWhole()
+    {
+        var paster = new FakePaster();
+        var asr = new FakeAsr("Hello there.");
+        await using var pipeline = new DictationPipeline(asr, paster, () => new AppSettings());
+
+        pipeline.Enqueue(Job(samples: 16_000 * 5));
+
+        await WaitFor(() => paster.Pasted.Count == 1 ? "done" : null);
+
+        Assert.Equal([16_000 * 5], asr.SampleCounts);
+    }
+
+    [Fact]
     public async Task SilentAudioIsNeverTranscribed()
     {
         // Guards the reported bug: a short silent tap made the engine invent "Okay." / "Yeah."

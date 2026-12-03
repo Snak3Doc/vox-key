@@ -19,7 +19,7 @@ using VoxKey.Core.Settings;
 //   dotnet run --project tools/VoxKey.Spike -- pipeline [seconds] [asrModelDir] [llmModelPath]
 //   dotnet run --project tools/VoxKey.Spike -- transcribe <file.wav> [asrModelDir] [llmModelPath]
 //   dotnet run --project tools/VoxKey.Spike -- cleanupset <cases.txt> [llmModelPath]
-//   dotnet run --project tools/VoxKey.Spike -- asrbench [modelDir] [passes]
+//   dotnet run --project tools/VoxKey.Spike -- asrbench [modelDir] [passes] [seconds...]
 
 var command = args.FirstOrDefault() ?? "help";
 
@@ -34,7 +34,10 @@ switch (command)
         return 0;
 
     case "asrbench":
-        return AsrBench(args.Length > 1 ? args[1] : null, args.Length > 2 && int.TryParse(args[2], out var p) ? p : 6);
+        return AsrBench(
+            args.Length > 1 && args[1] != "-" ? args[1] : null,
+            args.Length > 2 && int.TryParse(args[2], out var p) ? p : 6,
+            args.Length > 3 ? [.. args[3..].Select(double.Parse)] : [3.0]);
 
     case "cleanupset":
         return await CleanupSetAsync(args.Length > 1 ? args[1] : null, args.Length > 2 ? args[2] : null);
@@ -191,7 +194,7 @@ static async Task<int> CleanupSetAsync(string? casesPath, string? llmModelPath)
 /// exports can be compared on equal terms. Reports the provider actually used, VRAM taken by
 /// the model, and per-pass timings.
 /// </summary>
-static int AsrBench(string? modelDirectory, int passes)
+static int AsrBench(string? modelDirectory, int passes, double[] durations)
 {
     var log = new ConsoleLog();
     var gpu = new GpuService(log);
@@ -220,33 +223,40 @@ static int AsrBench(string? modelDirectory, int passes)
     Console.WriteLine($"Provider: {asr.Provider}   load {(DateTime.UtcNow - started).TotalSeconds:0.0}s   " +
                       $"VRAM +{Used() - before} MiB");
 
-    // Three seconds of quiet noise is enough to time the encoder; transcript quality is what
-    // the `transcribe` command is for.
+    // Quiet noise is enough to time the encoder; transcript quality is what `transcribe` is
+    // for. Several durations show how the cost scales, which is the interesting part: a long
+    // dictation is not simply a short one repeated.
     var random = new Random(1);
-    var samples = new float[AudioCaptureService.TargetSampleRate * 3];
-    for (var i = 0; i < samples.Length; i++)
+
+    Console.WriteLine();
+    Console.WriteLine($"{"audio",8}  {"median ms",10}  {"RTF",7}  {"ms/s of audio",14}");
+
+    foreach (var seconds in durations)
     {
-        samples[i] = (float)((random.NextDouble() - 0.5) * 0.02);
+        var samples = new float[(int)(AudioCaptureService.TargetSampleRate * seconds)];
+        for (var i = 0; i < samples.Length; i++)
+        {
+            samples[i] = (float)((random.NextDouble() - 0.5) * 0.02);
+        }
+
+        var timings = new List<double>();
+        for (var pass = 1; pass <= passes; pass++)
+        {
+            started = DateTime.UtcNow;
+            asr.Transcribe(samples);
+            timings.Add((DateTime.UtcNow - started).TotalMilliseconds);
+        }
+
+        // Drop the first pass: it carries warm-up.
+        var warm = timings.Count > 1 ? timings.Skip(1).Order().ToList() : timings;
+        var median = warm[warm.Count / 2];
+
+        Console.WriteLine($"{seconds,7:N0}s  {median,10:N0}  {median / (seconds * 1000),7:0.000}  " +
+                          $"{median / seconds,14:N0}");
     }
 
-    var timings = new List<double>();
-    for (var pass = 1; pass <= passes; pass++)
-    {
-        started = DateTime.UtcNow;
-        asr.Transcribe(samples);
-        var ms = (DateTime.UtcNow - started).TotalMilliseconds;
-        timings.Add(ms);
-        Console.WriteLine($"  pass {pass,2}: {ms,7:N0} ms  (RTF {ms / 3000.0:0.000})" +
-                          (pass == 1 ? "   <- includes warm-up" : string.Empty));
-    }
-
-    var warm = timings.Skip(1).ToList();
-    if (warm.Count > 0)
-    {
-        Console.WriteLine($"  warm: min {warm.Min():N0} ms, median {warm.Order().ElementAt(warm.Count / 2):N0} ms, " +
-                          $"max {warm.Max():N0} ms   VRAM now {Used()} MiB");
-    }
-
+    Console.WriteLine();
+    Console.WriteLine($"  VRAM now {Used()} MiB");
     return 0;
 }
 
