@@ -91,11 +91,6 @@ an elevated process; that trade was declined. Starting a dictation in an ordinar
 *finishing* it with an admin window in focus does work: the text is left on the clipboard with
 an "Admin window – copied" notice. See [docs/DECISIONS.md](docs/DECISIONS.md) entries 24–25.
 
-**No licence yet.** This repository is public but carries no LICENSE file, which means
-default copyright applies and nobody may reuse the code. Worth fixing if that is not the
-intent — note that NVIDIA's CUDA EULA §1.2(5) has something to say about licences requiring
-components to be "redistributable at no charge".
-
 Not done: the remaining manual checks (VS Code, Slack, Windows Terminal, multi-monitor at
 mixed DPI, theme switching while running), and installing on a machine that has never had
 VoxKey, where the first run has to fetch the models and cuBLAS from scratch.
@@ -136,8 +131,8 @@ until the app exits.
 
 ## Licences
 
-VoxKey bundles llama.cpp's CUDA backend (MIT) and sherpa-onnx with ONNX Runtime (Apache-2.0
-and MIT). The speech models and NVIDIA's cuBLAS are **not** bundled: they are downloaded on
+VoxKey's own code is [MIT](LICENSE). It bundles llama.cpp's CUDA backend (MIT) and
+sherpa-onnx with ONNX Runtime (Apache-2.0 and MIT). The speech models and NVIDIA's cuBLAS are **not** bundled: they are downloaded on
 first run, from Hugging Face and from NVIDIA's own published package respectively, each
 verified against a pinned SHA-256. `THIRD-PARTY-NOTICES.txt` has the detail, including the
 CUDA EULA terms that were checked.

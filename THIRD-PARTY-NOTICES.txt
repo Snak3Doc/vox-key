@@ -1,8 +1,8 @@
 VoxKey — third-party notices
 ============================
 
-VoxKey bundles or downloads the components below. This file is a starting point; confirm
-each licence before redistributing the installer (spec §10 step 28).
+VoxKey's own code is under the MIT Licence; see LICENSE. That covers VoxKey only. The
+components below keep their own terms, which the MIT grant does not extend to.
 
 Downloaded at first run
 -----------------------
