@@ -361,9 +361,32 @@ in the existing download window. The installer stays around 15 MB, which is smal
 send over chat, and a machine on an older driver never fetches half a gigabyte it cannot use.
 Measured: 404 MB downloaded, verified and extracted in 17 seconds.
 
-The extracted libraries live in `%LocalAppData%\VoxKeyuntime\cuda13`, which is added to
+The extracted libraries live in `%LocalAppData%\VoxKey
+untime\cuda13`, which is added to
 the process DLL search path at startup. Verified afterwards that llama.cpp still reports
 `offloaded 33/33 layers to GPU` loading cuBLAS from there rather than from the build output.
 
 Outstanding before distribution: NVIDIA's redistribution terms should be checked now that
 VoxKey performs the download itself rather than the user running a script (spec §10 step 28).
+
+## 30. llama.cpp's CUDA backend is bundled, cuBLAS is not (§10 step 27)
+
+Two GPU binaries, two different answers, for a reason worth writing down.
+
+`ggml-cuda.dll` is 135 MB and is **bundled**, which makes the installer 128.5 MB. It is MIT
+licensed, so redistributing it raises nothing, and the installer goes out as a private GitHub
+Release where 128 MB is unremarkable and downloaded once per person. Moving it to first run
+would save 113 MB on a file nobody downloads twice, at the cost of another required step in
+the first-run path — the most fragile part of the app — and it is dwarfed by the 3.2 GB of
+models fetched there anyway.
+
+cuBLAS is 523 MB and is **downloaded** (decision 29). The size is the obvious difference, but
+not the deciding one: it is NVIDIA's redistributable, so fetching it from NVIDIA rather than
+shipping a copy sidesteps a licensing question entirely.
+
+Both are useless on a driver too old for CUDA 13, but only one of them is worth the extra
+machinery to avoid sending.
+
+An earlier estimate in conversation put the bundled installer at about 15 MB. That was wrong
+by eight times: it accounted for cuBLAS and overlooked `ggml-cuda.dll`. The real figure is
+128.5 MB, measured.

@@ -35,6 +35,21 @@ On first run VoxKey downloads its speech models (~3.2 GB) into
 [`ModelCatalog.cs`](src/VoxKey.Core/Downloads/ModelCatalog.cs). Downloads resume if
 interrupted.
 
+## Building the installer
+
+```powershell
+dotnet publish src/VoxKey.App -c Release -r win-x64 --self-contained false -o publish
+dotnet publish tools/VoxKey.GpuCheck -c Release -r win-x64 --self-contained false -o publish/gpucheck
+& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer/VoxKey.iss
+```
+
+Produces `installer/Output/VoxKey-1.0.0-setup.exe`, about 128 MB: a per-user install needing
+no admin rights, which runs the bundled NVML probe first and refuses to install without a
+usable NVIDIA GPU. Most of the size is llama.cpp's CUDA backend; cuBLAS is not bundled and is
+fetched on first run instead — see [docs/DECISIONS.md](docs/DECISIONS.md) entries 29–30.
+
+It is unsigned, so the first person to run it sees SmartScreen's "More info → Run anyway".
+
 ## How it is laid out
 
 | Project | What's in it |
@@ -77,7 +92,9 @@ an elevated process; that trade was declined. Starting a dictation in an ordinar
 an "Admin window – copied" notice. See [docs/DECISIONS.md](docs/DECISIONS.md) entries 24–25.
 
 Not done: the remaining manual checks (VS Code, Slack, Windows Terminal, multi-monitor at
-mixed DPI, theme switching while running) and compiling the installer, which needs Inno Setup.
+mixed DPI, theme switching while running), installing from the built installer on a clean
+machine, and checking NVIDIA's redistribution terms now that VoxKey downloads cuBLAS itself
+(spec §10 step 28).
 
 ## Using it
 
