@@ -143,6 +143,8 @@ the backlog rather than left open.
       UIPI, not a defect: a normal app's keyboard hook never sees input bound for an elevated
       window. Documented as a limitation (decision 24). It did expose a real bug in the
       elevation check, now fixed (decision 25).
+- [ ] Release the hotkey while an elevated window has focus, then switch back → the recording
+      should end by itself and paste, and the next press should arm first time (decision 27)
 - [ ] Verify the fixed elevation check: dictate into Notepad, then click an elevated window
       while "Tidying…" shows → expect "Admin window – copied" and the text left on the
       clipboard. `VoxKey.UiPreview elevation` prints the verdict for the focused window.

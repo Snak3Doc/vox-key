@@ -402,10 +402,107 @@ public sealed class HotkeyStateMachineTests
         Assert.Equal(HotkeyCommand.StopAndSubmit, machine.Handle(HotkeyInput.Tick(Ms(15_260))).Command);
     }
 
+    // ---------------- Lost key-ups (elevated windows) ----------------
+
+    [Fact]
+    public void ALostKeyUpDuringRecordingIsNoticedAndTheDictationIsSubmitted()
+    {
+        // Releasing the hotkey while an admin window has focus never reaches the hook, so the
+        // machine would otherwise record forever. The audio should still be submitted.
+        var machine = Recording(out _);
+
+        var response = machine.SyncHotkeyState(physicallyDown: false, Ms(3000));
+
+        Assert.Equal(HotkeyCommand.StopAndSubmit, response.Command);
+        Assert.Equal(RecordingMode.Hold, response.Mode);
+        Assert.Equal(RecorderState.Idle, machine.State);
+    }
+
+    [Fact]
+    public void SyncDoesNothingWhileTheKeyIsGenuinelyHeld()
+    {
+        var machine = Recording(out _);
+
+        Assert.Equal(HotkeyCommand.None, machine.SyncHotkeyState(physicallyDown: true, Ms(3000)).Command);
+        Assert.Equal(RecorderState.Recording, machine.State);
+    }
+
+    [Fact]
+    public void SyncDoesNothingWhenTheKeyWasNeverDown()
+    {
+        var machine = New();
+
+        Assert.Equal(HotkeyCommand.None, machine.SyncHotkeyState(physicallyDown: false, Ms(100)).Command);
+        Assert.Equal(RecorderState.Idle, machine.State);
+    }
+
+    [Fact]
+    public void AfterCancellingAStuckRecordingTheNextPressStillWorks()
+    {
+        // The reported sequence: hold, switch to an admin window, release there (key-up lost),
+        // come back, press Esc. The next press was being swallowed as an auto-repeat.
+        var machine = Recording(out _);
+        machine.Handle(HotkeyInput.Cancel(Ms(4000)));
+        Assert.Equal(RecorderState.Idle, machine.State);
+        Assert.True(machine.BelievesHotkeyIsDown);
+
+        // A pulse notices the key is not really held any more.
+        machine.SyncHotkeyState(physicallyDown: false, Ms(4100));
+        Assert.False(machine.BelievesHotkeyIsDown);
+
+        var response = machine.Handle(HotkeyInput.Down(Ms(5000)));
+
+        Assert.Equal(HotkeyCommand.BeginArmedCapture, response.Command);
+        Assert.Equal(RecorderState.ArmedHold, machine.State);
+    }
+
+    [Fact]
+    public void TicksKeepRunningWhileTheHotkeyIsBelievedHeld()
+    {
+        // Otherwise nothing would ever pulse the machine to notice the lost key-up.
+        var machine = Recording(out _);
+        Assert.True(machine.NeedsTicks);
+
+        machine.Handle(HotkeyInput.Cancel(Ms(4000)));
+
+        Assert.Equal(RecorderState.Idle, machine.State);
+        Assert.True(machine.NeedsTicks);
+
+        machine.SyncHotkeyState(physicallyDown: false, Ms(4100));
+
+        Assert.False(machine.NeedsTicks);
+    }
+
+    [Fact]
+    public void ALostKeyUpAfterAShortcutIsAlsoCleared()
+    {
+        var machine = New();
+        machine.Handle(HotkeyInput.Down(Ms(0)));
+        machine.Handle(HotkeyInput.OtherKey(Ms(50)));
+        Assert.Equal(RecorderState.Idle, machine.State);
+        Assert.True(machine.BelievesHotkeyIsDown);
+
+        machine.SyncHotkeyState(physicallyDown: false, Ms(500));
+
+        Assert.False(machine.BelievesHotkeyIsDown);
+        Assert.Equal(HotkeyCommand.BeginArmedCapture, machine.Handle(HotkeyInput.Down(Ms(900))).Command);
+    }
+
+    [Fact]
+    public void ForceIdleAlsoForgetsThatTheHotkeyWasHeld()
+    {
+        var machine = Recording(out _);
+
+        machine.ForceIdle();
+
+        Assert.False(machine.BelievesHotkeyIsDown);
+        Assert.Equal(HotkeyCommand.BeginArmedCapture, machine.Handle(HotkeyInput.Down(Ms(9000))).Command);
+    }
+
     // ---------------- Housekeeping ----------------
 
     [Fact]
-    public void TicksAreOnlyNeededWhileTimingSomething()
+    public void TicksAreOnlyNeededWhileThereIsSomethingToWatch()
     {
         var machine = New();
         Assert.False(machine.NeedsTicks);
@@ -413,7 +510,12 @@ public sealed class HotkeyStateMachineTests
         machine.Handle(HotkeyInput.Down(Ms(0)));
         Assert.True(machine.NeedsTicks);
 
+        // Promoted to Recording: still ticking, both for the key-state check and so a lost
+        // key-up cannot strand the recording.
         machine.Handle(HotkeyInput.Tick(Ms(250)));
+        Assert.True(machine.NeedsTicks);
+
+        machine.Handle(HotkeyInput.Up(Ms(2000)));
         Assert.False(machine.NeedsTicks);
     }
 

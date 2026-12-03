@@ -51,8 +51,15 @@ public sealed class HotkeyStateMachine
 
     public RecorderState State { get; private set; } = RecorderState.Idle;
 
-    /// <summary>True while a timer pulse is needed (the hold threshold or the 5-minute cap).</summary>
-    public bool NeedsTicks => State is RecorderState.ArmedHold or RecorderState.HandsFree;
+    /// <summary>
+    /// True while the host should keep pulsing the machine: for the hold threshold and the
+    /// 5-minute cap, but also whenever the hotkey is believed to be held, so a key-up that
+    /// never arrives can still be noticed (see <see cref="SyncHotkeyState"/>).
+    /// </summary>
+    public bool NeedsTicks => State != RecorderState.Idle || _hotkeyPhysicallyDown;
+
+    /// <summary>True when the machine thinks the hotkey is being held down.</summary>
+    public bool BelievesHotkeyIsDown => _hotkeyPhysicallyDown;
 
     public HotkeyResponse Handle(HotkeyInput input) => State switch
     {
@@ -63,12 +70,33 @@ public sealed class HotkeyStateMachine
         _ => Stay(HotkeyCommand.None),
     };
 
-    /// <summary>Drops everything back to idle, e.g. after the microphone disappears.</summary>
+    /// <summary>
+    /// Reconciles the machine with the keyboard's real state, and acts on any difference.
+    ///
+    /// Key-up events can go missing: Windows does not deliver input to a normal app's
+    /// low-level hook while an elevated window has focus, so holding the hotkey, switching to
+    /// an admin window and releasing there leaves the machine recording forever, with the
+    /// press still counted as held — which then swallows the next press as an auto-repeat.
+    /// Polling the real key state and treating a vanished release exactly as a release closes
+    /// both gaps, and finishes the dictation rather than losing it.
+    /// </summary>
+    public HotkeyResponse SyncHotkeyState(bool physicallyDown, TimeSpan timestamp)
+    {
+        if (physicallyDown || !_hotkeyPhysicallyDown)
+        {
+            return Stay(HotkeyCommand.None);
+        }
+
+        return Handle(HotkeyInput.Up(timestamp));
+    }
+
+    /// <summary>Drops everything back to idle, e.g. after the microphone disappears.</summary>    /// <summary>Drops everything back to idle, e.g. after the microphone disappears.</summary>
     public void ForceIdle()
     {
         State = RecorderState.Idle;
         _shortcutInProgress = false;
         _handsFreeKeyDown = false;
+        _hotkeyPhysicallyDown = false;
         _lastTapPressedAt = null;
     }
 

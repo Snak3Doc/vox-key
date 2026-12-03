@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Threading;
+using VoxKey.App.Interop;
 using VoxKey.App.Services;
 using VoxKey.App.ViewModels;
 using VoxKey.App.Views;
@@ -54,13 +55,14 @@ public sealed class AppHost : IAsyncDisposable
     private SettingsWindow? _settingsWindow;
 
     private DateTime _recordingStartedUtc;
+    private ushort _hotkeyVirtualKey = VirtualKeys.RightControl;
     private bool _disposed;
 
     public AppHost()
     {
         _log = new FileLog();
         _tickTimer = new DispatcherTimer { Interval = TickInterval };
-        _tickTimer.Tick += (_, _) => Feed(HotkeyInput.Tick(Now()));
+        _tickTimer.Tick += (_, _) => OnTick();
     }
 
     public IAppLog Log => _log;
@@ -116,6 +118,7 @@ public sealed class AppHost : IAsyncDisposable
         _tray = new TrayIconController(_log);
         _hook = new KeyboardHook(_log);
         _machine = new HotkeyStateMachine(_settings.Hotkey, _settings.HandsFreeMax);
+        _hotkeyVirtualKey = VirtualKeys.Resolve(_settings.Hotkey.Key, VirtualKeys.RightControl);
 
         _asr = new ParakeetService(log: _log);
         _llm = _gpu.SupportsLlmCleanup ? new LlmCleanupService(log: _log) : null;
@@ -219,13 +222,31 @@ public sealed class AppHost : IAsyncDisposable
 
     private void Feed(HotkeyInput input)
     {
+        if (!_disposed)
+        {
+            Apply(_machine.Handle(input));
+        }
+    }
+
+    /// <summary>
+    /// Each pulse first reconciles the machine with the keyboard, then advances its timers.
+    /// The reconciliation matters because a key-up is simply never delivered to our hook if
+    /// the hotkey is released while an elevated window has focus — without this, the
+    /// recording would run until cancelled and the next press would be eaten as a repeat.
+    /// </summary>
+    private void OnTick()
+    {
         if (_disposed)
         {
             return;
         }
 
-        var response = _machine.Handle(input);
+        Apply(_machine.SyncHotkeyState(KeyboardInput.IsKeyDown(_hotkeyVirtualKey), Now()));
+        Apply(_machine.Handle(HotkeyInput.Tick(Now())));
+    }
 
+    private void Apply(HotkeyResponse response)
+    {
         if (response.HasCommand)
         {
             Execute(response);

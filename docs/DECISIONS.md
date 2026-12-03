@@ -293,3 +293,26 @@ than guessed:
 Confirmed by hand afterwards: eight silent taps of 0.5–0.9 s were all rejected, while single
 spoken words of 0.7–0.8 s and deliberately quiet speech still transcribed. The gate also
 skips the ASR call, so a stray tap now costs nothing.
+
+## 27. The machine checks the real key state, because key-ups go missing (§6.1)
+
+Found by hand: hold the hotkey in an ordinary window, switch to an elevated one, release it
+there. The release is never delivered to our hook — the same UIPI boundary as decision 24, but
+this time it is the *up* that is lost — and three things went wrong at once.
+
+The machine stayed in `Recording` with the microphone open, so releasing appeared to do
+nothing. Esc then cancelled it, which correctly discards (§3.5) but costs the user the
+dictation they had just spoken. And because the auto-repeat guard in `HandleIdle` still had
+the key marked as physically down, the *next* press was swallowed as a repeat; only the press
+after that worked, because the intervening release finally cleared the flag.
+
+`SyncHotkeyState` now reconciles the machine against `GetAsyncKeyState` on every 25 ms pulse,
+and a release that never arrived is handled exactly as a release would have been. A stranded
+recording therefore completes and pastes rather than being lost, and the stale flag clears so
+the next press arms normally. `NeedsTicks` had to widen to cover `Recording` and any state
+where the key is believed held, since those are precisely the cases that need watching, and
+`ForceIdle` now clears the flag too — the microphone-disconnect path had the same trap.
+
+The general lesson, and the reason this is recorded rather than quietly patched: input state
+cached from a hook is a guess, not a fact, because the hook is not guaranteed to see every
+event. Anything derived from it needs a way back to the truth.

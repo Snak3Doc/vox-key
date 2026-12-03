@@ -43,7 +43,13 @@ internal static class KeyboardInput
         return Send(inputs) == inputs.Length;
     }
 
-    private static bool IsDown(VIRTUAL_KEY key) => (PInvoke.GetAsyncKeyState((int)key) & 0x8000) != 0;
+    private static bool IsDown(VIRTUAL_KEY key) => IsKeyDown((ushort)key);
+
+    /// <summary>
+    /// The keyboard's own view of a key, independent of anything the hook may have missed.
+    /// </summary>
+    internal static bool IsKeyDown(ushort virtualKey) =>
+        (PInvoke.GetAsyncKeyState(virtualKey) & 0x8000) != 0;
 
     private static unsafe uint Send(INPUT[] inputs) =>
         PInvoke.SendInput(inputs.AsSpan(), sizeof(INPUT));
