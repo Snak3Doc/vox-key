@@ -248,9 +248,21 @@ All three are now handled by the build and by `LlamaRuntime`; this is what was w
 
 3. **cuBLAS is not redistributed by anyone in the chain.** `ggml-cuda.dll` imports
    `cublas64_13.dll`, which LLamaSharp does not ship and the driver does not provide
-   (drivers carry `nvcuda.dll` only). `scripts/fetch-cuda-redist.ps1` pulls it from NVIDIA's
-   own redistributable wheel, checks its SHA-256 and extracts it into `cuda-redist/`, which
-   the same MSBuild target copies into place.
+   (drivers carry `nvcuda.dll` only).
+
+   **The app downloads it on first run**, alongside the speech models and through the same
+   verified, resumable machinery: `CudaRuntimeService` fetches NVIDIA's own 404 MB package,
+   checks its SHA-256, extracts the two libraries into
+   `%LocalAppData%\VoxKeyuntime\cuda13` and deletes the package. About 17 seconds on a
+   normal connection. `NativeLibraryLoader.AddSearchDirectory` puts that folder on the
+   process DLL search path, so llama.cpp finds the libraries by plain name exactly as if they
+   sat beside it.
+
+   This keeps the installer at roughly 15 MB rather than 540 MB, and a machine that cannot
+   use the GPU never downloads half a gigabyte it has no use for. For a build that has them
+   in its output instead, `scripts/fetch-cuda-redist.ps1` puts them in `cuda-redist/` and the
+   MSBuild target copies them across; the service checks both locations and skips the
+   download when either has them.
 
 Until step 3 is done the build prints a warning and the app runs AI cleanup on the CPU, which
 takes **9–23 s per dictation** instead of half a second. `LlmCleanupService` measures VRAM

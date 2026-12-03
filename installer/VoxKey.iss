@@ -36,13 +36,14 @@ UninstallDisplayIcon={app}\{#AppExeName}
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Files]
-Source: "..\publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "gpucheck\*"
+Source: "..\publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "gpucheck\*,*\cublas64_13.dll,*\cublasLt64_13.dll"
 Source: "..\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 ; Run from a temp copy so the check can happen before anything is installed.
 Source: "..\publish\gpucheck\GpuCheck.exe"; DestDir: "{tmp}"; Flags: dontcopy
-; cuBLAS is copied into the publish output by the CompleteCudaBackend MSBuild target, so it
-; is already covered by the recursive Files entry above. Without it the app still runs, but
-; AI cleanup falls back to the CPU. See docs\MODELS.md.
+; cuBLAS is NOT bundled: it is 523 MB that NVIDIA redistributes separately, and VoxKey
+; downloads it on first run alongside the speech models, verified and resumable. That keeps
+; this installer small enough to share, and a machine that cannot use the GPU never fetches
+; it. See docs\MODELS.md.
 ; Drop the sherpa-onnx CUDA natives in here to use the GPU for speech-to-text.
 ; See docs\MODELS.md. The app falls back to the CPU build when this folder is empty.
 ; Source: "..\native-cuda\*"; DestDir: "{app}\native-cuda"; Flags: ignoreversion
@@ -55,9 +56,11 @@ Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
 Filename: "{app}\{#AppExeName}"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
-; Settings and logs go with the app; the models are large and the user is asked about them.
+; Settings, logs and the downloaded CUDA runtime go with the app. The speech models are
+; large and the user is asked about them separately, in CurUninstallStepChanged.
 Type: filesandordirs; Name: "{userappdata}\{#AppName}"
 Type: filesandordirs; Name: "{localappdata}\{#AppName}\logs"
+Type: filesandordirs; Name: "{localappdata}\{#AppName}\runtime"
 
 [Code]
 var

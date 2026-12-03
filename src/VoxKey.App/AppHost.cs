@@ -56,6 +56,7 @@ public sealed class AppHost : IAsyncDisposable
 
     private DateTime _recordingStartedUtc;
     private ushort _hotkeyVirtualKey = VirtualKeys.RightControl;
+    private CudaRuntimeService? _cudaRuntime;
     private bool _disposed;
 
     public AppHost()
@@ -111,6 +112,11 @@ public sealed class AppHost : IAsyncDisposable
 
         // 4. Services.
         NativeLibraryLoader.TryPreferCudaNatives(_log);
+
+        // cuBLAS is downloaded on first run rather than bundled, so its folder has to be put
+        // on the DLL search path before llama.cpp goes looking for it.
+        _cudaRuntime = new CudaRuntimeService(log: _log);
+        NativeLibraryLoader.AddSearchDirectory(_cudaRuntime.Directory, _log);
 
         _audio = new AudioCaptureService(_log);
         _cues = new SoundCueService(_log) { Enabled = _settings.SoundCuesEnabled };
@@ -404,9 +410,13 @@ public sealed class AppHost : IAsyncDisposable
     private bool EnsureModelsPresent()
     {
         var downloads = new ModelDownloadService(log: _log);
-        var missing = downloads.MissingModels(includeLlm: _gpu.SupportsLlmCleanup && _settings.LlmCleanupEnabled);
+        var wantsLlm = _gpu.SupportsLlmCleanup && _settings.LlmCleanupEnabled;
+        var missing = downloads.MissingModels(includeLlm: wantsLlm);
 
-        if (missing.Count == 0)
+        // cuBLAS is only worth fetching for a machine that will actually run the LLM on its GPU.
+        var needsCudaRuntime = wantsLlm && _cudaRuntime is { IsInstalled: false };
+
+        if (missing.Count == 0 && !needsCudaRuntime)
         {
             return true;
         }
@@ -414,7 +424,9 @@ public sealed class AppHost : IAsyncDisposable
         _log.Info($"Missing models: {string.Join(", ", missing.Select(m => m.Id))}.");
         _state.Parakeet = ModelStatus.Downloading;
 
-        var window = new DownloadWindow(new ModelDownloadViewModel(downloads, missing, _log), _theme);
+        var window = new DownloadWindow(
+            new ModelDownloadViewModel(downloads, missing, _log, needsCudaRuntime ? _cudaRuntime : null),
+            _theme);
         window.ShowDialog();
 
         if (!window.Completed)

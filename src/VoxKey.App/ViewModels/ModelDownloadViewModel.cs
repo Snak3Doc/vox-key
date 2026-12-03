@@ -5,19 +5,37 @@ using VoxKey.Core.Logging;
 
 namespace VoxKey.App.ViewModels;
 
-/// <summary>One model's row in the first-run download window.</summary>
-public sealed class ModelDownloadRow(ModelDefinition model) : ObservableObject
+/// <summary>One item's row in the first-run download window: a model, or the CUDA runtime.</summary>
+public sealed class ModelDownloadRow : ObservableObject
 {
     private double _fraction;
     private string _status = "Waiting…";
     private bool _done;
 
-    public ModelDefinition Model { get; } = model;
+    public ModelDownloadRow(ModelDefinition model)
+    {
+        Model = model;
+        DisplayName = model.DisplayName;
+        TotalBytes = model.TotalBytes;
+    }
 
-    public string DisplayName => Model.DisplayName;
+    public ModelDownloadRow(CudaRuntimeService cudaRuntime)
+    {
+        CudaRuntime = cudaRuntime;
+        DisplayName = CudaRuntimeService.DisplayName;
+        TotalBytes = CudaRuntimeService.PackageBytes;
+    }
 
-    public string SizeText => Model.TotalBytes > 0
-        ? $"{Model.TotalBytes / (1024.0 * 1024 * 1024):0.##} GB"
+    public ModelDefinition? Model { get; }
+
+    public CudaRuntimeService? CudaRuntime { get; }
+
+    public string DisplayName { get; }
+
+    public long TotalBytes { get; }
+
+    public string SizeText => TotalBytes > 0
+        ? $"{TotalBytes / (1024.0 * 1024 * 1024):0.##} GB"
         : "size unknown";
 
     public double Fraction
@@ -65,11 +83,18 @@ public sealed class ModelDownloadViewModel : ObservableObject
     public ModelDownloadViewModel(
         ModelDownloadService downloads,
         IReadOnlyList<ModelDefinition> models,
-        IAppLog? log = null)
+        IAppLog? log = null,
+        CudaRuntimeService? cudaRuntime = null)
     {
         _downloads = downloads;
         _log = log ?? NullLog.Instance;
+
         Rows = [.. models.Select(model => new ModelDownloadRow(model))];
+
+        if (cudaRuntime is not null)
+        {
+            Rows.Add(new ModelDownloadRow(cudaRuntime));
+        }
     }
 
     public ObservableCollection<ModelDownloadRow> Rows { get; }
@@ -129,7 +154,31 @@ public sealed class ModelDownloadViewModel : ObservableObject
         {
             foreach (var row in Rows)
             {
-                if (_downloads.IsInstalled(row.Model))
+                if (row.CudaRuntime is { } runtime)
+                {
+                    if (runtime.IsInstalled)
+                    {
+                        Complete(row);
+                        continue;
+                    }
+
+                    row.Status = "Downloading…";
+                    await runtime.InstallAsync(
+                        new Progress<DownloadProgress>(update =>
+                        {
+                            row.Fraction = update.Fraction;
+                            row.Status = update.Fraction >= 1
+                                ? "Unpacking…"
+                                : $"{update.Fraction:P0}";
+                        }),
+                        _cts.Token).ConfigureAwait(true);
+
+                    Complete(row);
+                    continue;
+                }
+
+                var model = row.Model!;
+                if (_downloads.IsInstalled(model))
                 {
                     Complete(row);
                     continue;
@@ -139,11 +188,11 @@ public sealed class ModelDownloadViewModel : ObservableObject
 
                 var progress = new Progress<DownloadProgress>(update =>
                 {
-                    row.Fraction = ModelFraction(row.Model, update);
+                    row.Fraction = ModelFraction(model, update);
                     row.Status = $"{update.FileName} — {update.Fraction:P0}";
                 });
 
-                await _downloads.DownloadAsync(row.Model, progress, _cts.Token).ConfigureAwait(true);
+                await _downloads.DownloadAsync(model, progress, _cts.Token).ConfigureAwait(true);
                 Complete(row);
             }
 

@@ -16,6 +16,7 @@ using VoxKey.Core.Settings;
 //   dotnet run --project tools/VoxKey.Spike -- gpu
 //   dotnet run --project tools/VoxKey.Spike -- catalog <url> [url...]
 //   dotnet run --project tools/VoxKey.Spike -- models [parakeet|llm|all]
+//   dotnet run --project tools/VoxKey.Spike -- cudaruntime
 //   dotnet run --project tools/VoxKey.Spike -- pipeline [seconds] [asrModelDir] [llmModelPath]
 //   dotnet run --project tools/VoxKey.Spike -- transcribe <file.wav> [asrModelDir] [llmModelPath]
 //   dotnet run --project tools/VoxKey.Spike -- cleanupset <cases.txt> [llmModelPath]
@@ -54,6 +55,9 @@ switch (command)
             args.Length > 2 ? args[2] : null,
             args.Length > 3 ? args[3] : null);
 
+    case "cudaruntime":
+        return await CudaRuntimeAsync();
+
     case "models":
         return await ModelsAsync(args.Length > 1 ? args[1] : "all");
 
@@ -65,7 +69,7 @@ switch (command)
         return 0;
 
     default:
-        Console.WriteLine("Usage: VoxKey.Spike <gpu|devices|record [seconds]|catalog <url>...|models [which]|pipeline [seconds]|transcribe <file.wav>>");
+        Console.WriteLine("Usage: VoxKey.Spike <gpu|devices|record [seconds]|catalog <url>...|models [which]|cudaruntime|pipeline [seconds]|transcribe <file.wav>|cleanupset <cases.txt>|asrbench>");
         return 1;
 }
 
@@ -479,6 +483,58 @@ static async Task<int> PipelineAsync(double recordSeconds, string? asrModelDirec
 
     Console.WriteLine();
     Vram("after cleanup");
+    return 0;
+}
+
+/// <summary>
+/// Downloads and installs the cuBLAS libraries exactly as first run does, on the console so
+/// the download and extraction can be watched.
+/// </summary>
+static async Task<int> CudaRuntimeAsync()
+{
+    var log = new ConsoleLog();
+    var runtime = new CudaRuntimeService(log: log);
+
+    Console.WriteLine($"Target: {runtime.Directory}");
+
+    if (runtime.IsInstalled)
+    {
+        Console.WriteLine("cuBLAS is already installed.");
+        return 0;
+    }
+
+    var lastPercent = -1;
+    var progress = new Progress<DownloadProgress>(update =>
+    {
+        var percent = (int)(update.Fraction * 100);
+        if (percent == lastPercent)
+        {
+            return;
+        }
+
+        lastPercent = percent;
+        Console.WriteLine($"  {percent,3}%  ({update.BytesReceived / (1024.0 * 1024):N0} / " +
+                          $"{update.TotalBytes / (1024.0 * 1024):N0} MB)");
+    });
+
+    try
+    {
+        var started = DateTime.UtcNow;
+        await runtime.InstallAsync(progress);
+        Console.WriteLine($"Installed in {(DateTime.UtcNow - started).TotalSeconds:N0}s");
+    }
+    catch (ModelDownloadException ex)
+    {
+        Console.Error.WriteLine($"FAILED: {ex.Message}");
+        return 1;
+    }
+
+    foreach (var name in CudaRuntimeService.RequiredLibraries)
+    {
+        var path = Path.Combine(runtime.Directory, name);
+        Console.WriteLine($"  {new FileInfo(path).Length / (1024.0 * 1024),8:N1} MB  {name}");
+    }
+
     return 0;
 }
 

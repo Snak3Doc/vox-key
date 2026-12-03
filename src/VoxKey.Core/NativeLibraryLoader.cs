@@ -23,13 +23,27 @@ public static partial class NativeLibraryLoader
 
     private const string SherpaLibrary = "sherpa-onnx-c-api.dll";
 
-    private static bool _searchPathAdded;
+    private static bool _safeSearchOrderSet;
 
     /// <summary>Folder, relative to the executable, where CUDA natives may be placed.</summary>
     public const string CudaFolderName = "native-cuda";
 
     /// <summary>True once CUDA natives have been loaded in preference to the CPU build.</summary>
     public static bool UsingCudaNatives { get; private set; }
+
+    /// <summary>
+    /// Makes a folder visible to libraries that are loaded later by plain file name — which is
+    /// how ONNX Runtime and llama.cpp both reach cuBLAS. Used for the cuBLAS that
+    /// <see cref="Downloads.CudaRuntimeService"/> downloads into the user's data folder,
+    /// which is nowhere Windows would look by default.
+    /// </summary>
+    public static void AddSearchDirectory(string directory, IAppLog? log = null)
+    {
+        if (Directory.Exists(directory))
+        {
+            AddToProcessSearchPath(directory, log ?? NullLog.Instance);
+        }
+    }
 
     /// <summary>
     /// Loads the CUDA build if present. Must run before anything touches sherpa-onnx: Windows
@@ -78,25 +92,25 @@ public static partial class NativeLibraryLoader
     /// </summary>
     private static void AddToProcessSearchPath(string directory, IAppLog log)
     {
-        if (_searchPathAdded)
-        {
-            return;
-        }
-
-        _searchPathAdded = true;
-
         try
         {
-            // AddDllDirectory only takes effect once the process is on the safe search order.
-            if (!SetDefaultDllDirectories(LoadLibrarySearchDefaultDirs))
+            // AddDllDirectory only takes effect once the process is on the safe search order,
+            // and that switch is process-wide, so it is done once and the directories added
+            // on top of it.
+            if (!_safeSearchOrderSet)
             {
-                log.Warn($"SetDefaultDllDirectories failed (Win32 error {Marshal.GetLastWin32Error()}).");
-                return;
+                if (!SetDefaultDllDirectories(LoadLibrarySearchDefaultDirs))
+                {
+                    log.Warn($"SetDefaultDllDirectories failed (Win32 error {Marshal.GetLastWin32Error()}).");
+                    return;
+                }
+
+                _safeSearchOrderSet = true;
             }
 
             if (AddDllDirectory(directory) == nint.Zero)
             {
-                log.Warn($"AddDllDirectory failed for {CudaFolderName} (Win32 error {Marshal.GetLastWin32Error()}).");
+                log.Warn($"AddDllDirectory failed for {directory} (Win32 error {Marshal.GetLastWin32Error()}).");
             }
         }
         catch (EntryPointNotFoundException ex)

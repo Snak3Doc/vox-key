@@ -348,3 +348,22 @@ case carries no risk from this.
 
 The remaining cost for a five-minute dictation is then the LLM's ~12 s, which is a separate
 question: its 2,048-token context is close to full at that length.
+
+## 29. cuBLAS is downloaded on first run, not bundled (§10 step 27)
+
+The installer had a choice: bundle NVIDIA's cuBLAS (523 MB) so GPU cleanup works out of the
+box, or leave it out and have everyone silently fall back to CPU cleanup at ten seconds a
+dictation.
+
+Neither. VoxKey downloads it on first run, beside the speech models, through the same
+`FileDownloader` the models already use — pinned URL, pinned SHA-256, resumable, with a row
+in the existing download window. The installer stays around 15 MB, which is small enough to
+send over chat, and a machine on an older driver never fetches half a gigabyte it cannot use.
+Measured: 404 MB downloaded, verified and extracted in 17 seconds.
+
+The extracted libraries live in `%LocalAppData%\VoxKeyuntime\cuda13`, which is added to
+the process DLL search path at startup. Verified afterwards that llama.cpp still reports
+`offloaded 33/33 layers to GPU` loading cuBLAS from there rather than from the build output.
+
+Outstanding before distribution: NVIDIA's redistribution terms should be checked now that
+VoxKey performs the download itself rather than the user running a script (spec §10 step 28).

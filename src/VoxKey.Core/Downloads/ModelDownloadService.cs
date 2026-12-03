@@ -25,9 +25,8 @@ public sealed class ModelDownloadException(string message, Exception? inner = nu
 /// </summary>
 public sealed class ModelDownloadService
 {
-    private const int BufferSize = 1 << 20; // 1 MiB
-
     private readonly HttpClient _http;
+    private readonly FileDownloader _downloader;
     private readonly string _modelsDirectory;
     private readonly IAppLog _log;
 
@@ -40,6 +39,8 @@ public sealed class ModelDownloadService
         {
             Timeout = TimeSpan.FromMinutes(30),
         };
+
+        _downloader = new FileDownloader(_http, _log);
     }
 
     public string ModelsDirectory => _modelsDirectory;
@@ -132,124 +133,14 @@ public sealed class ModelDownloadService
         IProgress<DownloadProgress>? progress,
         CancellationToken cancellationToken)
     {
-        var finalPath = Path.Combine(directory, file.Name);
-        var partialPath = finalPath + ".partial";
-
-        var existing = File.Exists(partialPath) ? new FileInfo(partialPath).Length : 0;
-        if (existing > file.Bytes)
-        {
-            // A stale or corrupt partial; start again rather than guess.
-            _log.Warn($"Discarding an oversized partial download of {file.Name}.");
-            File.Delete(partialPath);
-            existing = 0;
-        }
-
-        if (existing < file.Bytes)
-        {
-            existing = await FetchAsync(file, partialPath, existing, model.Id, progress, cancellationToken)
-                .ConfigureAwait(false);
-        }
-
-        if (existing != file.Bytes)
-        {
-            throw new ModelDownloadException(
-                $"{file.Name} downloaded as {existing:N0} bytes but should be {file.Bytes:N0}.");
-        }
-
-        progress?.Report(new DownloadProgress(model.Id, file.Name, existing, file.Bytes));
-
-        var actual = await ComputeSha256Async(partialPath, cancellationToken).ConfigureAwait(false);
-        if (!string.Equals(actual, file.Sha256, StringComparison.OrdinalIgnoreCase))
-        {
-            File.Delete(partialPath);
-            throw new ModelDownloadException(
-                $"{file.Name} failed its checksum. The download was discarded; try again.");
-        }
-
-        File.Move(partialPath, finalPath, overwrite: true);
-        _log.Info($"Downloaded and verified {model.Id}/{file.Name} ({file.Bytes:N0} bytes).");
-    }
-
-    private async Task<long> FetchAsync(
-        ModelFile file,
-        string partialPath,
-        long resumeFrom,
-        string modelId,
-        IProgress<DownloadProgress>? progress,
-        CancellationToken cancellationToken)
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Get, file.Url);
-        if (resumeFrom > 0)
-        {
-            request.Headers.Range = new RangeHeaderValue(resumeFrom, null);
-            _log.Info($"Resuming {file.Name} from {resumeFrom:N0} bytes.");
-        }
-
-        HttpResponseMessage response;
-        try
-        {
-            response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
-                .ConfigureAwait(false);
-        }
-        catch (HttpRequestException ex)
-        {
-            throw new ModelDownloadException($"Could not reach the download server for {file.Name}.", ex);
-        }
-        catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
-        {
-            throw new ModelDownloadException($"The download of {file.Name} timed out.", ex);
-        }
-
-        using (response)
-        {
-            if (resumeFrom > 0 && response.StatusCode != HttpStatusCode.PartialContent)
-            {
-                // The server ignored our Range header, so the body starts from zero again.
-                _log.Info($"{file.Name}: the server does not support resuming; starting over.");
-                resumeFrom = 0;
-            }
-
-            if (!response.IsSuccessStatusCode)
-            {
-                throw new ModelDownloadException(
-                    $"The server returned {(int)response.StatusCode} for {file.Name}.");
-            }
-
-            var mode = resumeFrom > 0 ? FileMode.Append : FileMode.Create;
-            await using var output = new FileStream(partialPath, mode, FileAccess.Write, FileShare.None, BufferSize);
-            await using var input = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-
-            var buffer = new byte[BufferSize];
-            var received = resumeFrom;
-            var lastReport = DateTime.UtcNow;
-
-            while (true)
-            {
-                var read = await input.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
-                if (read == 0)
-                {
-                    break;
-                }
-
-                await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
-                received += read;
-
-                // Throttled so a 2.6 GB download does not flood the UI thread.
-                if ((DateTime.UtcNow - lastReport).TotalMilliseconds >= 100)
-                {
-                    lastReport = DateTime.UtcNow;
-                    progress?.Report(new DownloadProgress(modelId, file.Name, received, file.Bytes));
-                }
-            }
-
-            return received;
-        }
-    }
-
-    private static async Task<string> ComputeSha256Async(string path, CancellationToken cancellationToken)
-    {
-        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, BufferSize);
-        var hash = await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false);
-        return Convert.ToHexStringLower(hash);
+        await _downloader.DownloadAsync(
+            file.Url,
+            Path.Combine(directory, file.Name),
+            file.Bytes,
+            file.Sha256!,
+            file.Name,
+            progress,
+            model.Id,
+            cancellationToken).ConfigureAwait(false);
     }
 }

@@ -64,7 +64,7 @@
           SkipUnchangedFiles="true"
           Condition="Exists('$(CudaNativeDir)ggml-cuda.dll')" />
 
-    <Warning Text="cuda-redist/ is empty, so AI cleanup will run on the CPU (about 10 s per dictation). Run scripts/fetch-cuda-redist.ps1 to fix this."
+    <Warning Text="cuda-redist/ is empty. The app downloads cuBLAS on first run instead, so this only matters if you want it in the build output - run scripts/fetch-cuda-redist.ps1."
              Condition="Exists('$(CudaNativeDir)ggml-cuda.dll') And !Exists('$(CudaNativeDir)cublas64_13.dll')" />
   </Target>
 
