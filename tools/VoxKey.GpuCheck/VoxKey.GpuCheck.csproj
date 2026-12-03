@@ -2,13 +2,29 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
+    <!--
+      Plain net10.0, overriding Directory.Build.props. The solution-wide
+      net10.0-windows10.0.17763.0 target pulls in the Windows SDK projections, which are
+      22.5 MB this probe has no use for - it calls NVML and nothing else.
+    -->
+    <TargetFramework>net10.0</TargetFramework>
+    <SupportedOSPlatformVersion></SupportedOSPlatformVersion>
     <RootNamespace>VoxKey.GpuCheck</RootNamespace>
     <AssemblyName>GpuCheck</AssemblyName>
     <PublishSingleFile>true</PublishSingleFile>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
 
+  <!--
+    The installer runs this before copying any files, so it has to be small. It deliberately
+    links VoxKey.Core's GPU sources rather than referencing the project: a reference would
+    drag in ONNX Runtime, llama.cpp and NAudio for a probe that only calls NVML, taking the
+    payload from about a megabyte to nearly thirty. Same code, none of the dependencies.
+  -->
   <ItemGroup>
-    <ProjectReference Include="..\..\src\VoxKey.Core\VoxKey.Core.csproj" />
+    <Compile Include="..\..\src\VoxKey.Core\Gpu\*.cs" LinkBase="Gpu" />
+    <Compile Include="..\..\src\VoxKey.Core\Logging\IAppLog.cs" LinkBase="Logging" />
   </ItemGroup>
 
 </Project>

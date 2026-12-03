@@ -8,3 +8,5 @@ TestResults/
 *.partial
 cuda-redist/
 native-cuda/
+publish/
+installer/Output/
