@@ -267,6 +267,10 @@ now reports access-denied distinctly and the caller treats it as elevated.
 This cannot be covered by a unit test, since it needs a real elevated process, so
 `VoxKey.UiPreview elevation` prints the paste step's verdict for whatever window has focus.
 
+Confirmed in use afterwards: a dictation begun in Notepad and finished with an elevated
+Command Prompt in focus logged "An elevated window has focus; leaving the text on the
+clipboard" and `paste AdminWindow`, with the text preserved on the clipboard.
+
 ## 26. Silence is rejected before ASR, because Parakeet invents words for short clips (§6.2)
 
 Hand-testing found that tapping the hotkey just past the hold threshold and saying nothing
