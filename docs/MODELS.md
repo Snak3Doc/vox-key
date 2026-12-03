@@ -253,7 +253,8 @@ All three are now handled by the build and by `LlamaRuntime`; this is what was w
    **The app downloads it on first run**, alongside the speech models and through the same
    verified, resumable machinery: `CudaRuntimeService` fetches NVIDIA's own 404 MB package,
    checks its SHA-256, extracts the two libraries into
-   `%LocalAppData%\VoxKeyuntime\cuda13` and deletes the package. About 17 seconds on a
+   `%LocalAppData%\VoxKey
+untime\cuda13` and deletes the package. About 17 seconds on a
    normal connection. `NativeLibraryLoader.AddSearchDirectory` puts that folder on the
    process DLL search path, so llama.cpp finds the libraries by plain name exactly as if they
    sat beside it.
@@ -288,6 +289,11 @@ cuBLAS instead.
 ## Licences
 
 Parakeet TDT 0.6B v2 is NVIDIA's, under their Community Model License; the sherpa-onnx
-export is redistributed under CC-BY-4.0. Qwen3.5 is under its own licence. Check both
-before redistributing, and list them in `THIRD-PARTY-NOTICES.txt` in the installer
-(spec §10 step 28).
+export is redistributed under CC-BY-4.0. Qwen3.5 is under its own licence. Neither is
+bundled: both are downloaded from Hugging Face on first run.
+
+cuBLAS is under the CUDA Toolkit EULA and was checked against spec §10 step 28 — see
+[DECISIONS.md](DECISIONS.md) entry 32 and `THIRD-PARTY-NOTICES.txt`. Short version:
+Attachment A lists it as distributable with applications, VoxKey meets the §1.1.2
+conditions, and downloading it rather than bundling means VoxKey never redistributes it at
+all.

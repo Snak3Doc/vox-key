@@ -410,3 +410,33 @@ missing from a publish rather than letting it ship broken.
 The lesson is about where testing stops: "it works when I run it" and "it works when a user
 installs it" are different claims, and only the second one is the product. Everything about
 this bug lived in the gap between them.
+
+## 32. The cuBLAS licence was checked, and downloading beats bundling for it (§10 step 28)
+
+Spec step 28 asked for the redistribution terms to be checked. They were.
+
+NVIDIA's cuBLAS is under the CUDA Toolkit EULA (LicenseRef-NVIDIA-Proprietary), which ships
+inside the package itself as License.txt. Attachment A lists `cublas.dll` and `cublasLt.dll`
+among the files that "may be distributed with applications developed by you, including
+certain variations of these files that have version number or architecture specific
+information", so bundling them would most likely have been permitted too.
+
+VoxKey meets every condition in §1.1.2 either way — material additional functionality, the
+libraries accessed only by VoxKey, unmodified, never standalone, no endorsement implied. But
+downloading rather than bundling means VoxKey never redistributes NVIDIA's binary at all: the
+user's machine fetches NVIDIA's own published package from NVIDIA's own publisher account.
+Decision 29 chose that for size and first-run reasons; it turns out to be the more
+conservative licensing position as well.
+
+Two points the EULA does not settle, noted in THIRD-PARTY-NOTICES.txt rather than guessed at:
+Attachment A names `cublas.dll` and not `cublas64_13.dll`, and the EULA does not address an
+application triggering a download as distinct from redistributing a copy. NVIDIA's own
+contact for this is nvidia-compute-license-questions@nvidia.com.
+
+One clause constrains VoxKey's own licence: §1.2(5) forbids using the SDK "in any manner that
+would cause it to become subject to an open source software license", including one requiring
+it to be "Redistributable at no charge". A permissive licence for VoxKey's code is unaffected;
+a strong copyleft one would want thought, though the question is weaker still given nothing of
+NVIDIA's is redistributed.
+
+This is a reading of the licence text, not legal advice.

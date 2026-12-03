@@ -31,10 +31,32 @@ Microsoft.Windows.CsWin32                MIT
 .NET runtime and WPF (Microsoft)         MIT
 
 NVIDIA cuBLAS (cublas64_13.dll, cublasLt64_13.dll)
-    (c) NVIDIA Corporation, redistributed under the NVIDIA Software Licence Agreement.
-    Fetched by scripts/fetch-cuda-redist.ps1 from NVIDIA's own redistributable package.
-    Confirm the redistribution terms for the exact CUDA version shipped before handing the
-    installer to anyone.
+    (c) NVIDIA Corporation, under the NVIDIA CUDA Toolkit End User License Agreement
+    (https://docs.nvidia.com/cuda/eula/). Licence identifier: LicenseRef-NVIDIA-Proprietary.
+
+    VoxKey does NOT redistribute these. They are downloaded on first run, by the user's own
+    machine, directly from NVIDIA's own published package (the "nvidia-cublas" package on
+    PyPI, published by the NVIDIA CUDA Installer Team), verified against a pinned SHA-256 and
+    extracted unmodified. The full EULA ships inside that package as License.txt.
+
+    Attachment A of the EULA lists cublas.dll and cublasLt.dll among the CUDA Toolkit files
+    that may be distributed with applications, including "certain variations of these files
+    that have version number or architecture specific information". VoxKey meets the
+    distribution requirements in section 1.1.2: it has material additional functionality, the
+    libraries are accessed only by VoxKey, they are not modified, they are not distributed
+    standalone, and no NVIDIA endorsement is claimed or implied.
+
+    Two points were not settled by the EULA text and would need NVIDIA to confirm if
+    certainty is wanted (nvidia-compute-license-questions@nvidia.com):
+      - Attachment A names "cublas.dll", not "cublas64_13.dll"; the variation clause appears
+        to cover the versioned name but does not say so explicitly.
+      - The EULA does not address an application triggering the user's own download, as
+        opposed to the application redistributing a copy.
+
+    Note section 1.2(5): the SDK may not be used "in any manner that would cause it to become
+    subject to an open source software license", including one requiring it to be
+    "Redistributable at no charge". Bear this in mind when choosing a licence for VoxKey
+    itself.
 
 If the sherpa-onnx CUDA natives are bundled (see docs/MODELS.md), the NVIDIA CUDA and
 cuDNN runtime libraries they depend on are redistributed under the NVIDIA Software
