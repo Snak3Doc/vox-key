@@ -207,9 +207,13 @@ to transcribe and 12 s to clean** — a 103-second wait before any text appeared
 
 `AudioChunker` therefore splits anything over 40 s into roughly 30-second pieces — the last
 point on the curve where the cost is still flat — and the transcripts are joined afterwards.
-Cuts land in the middle of the longest pause near each boundary, found with the same windowed
-RMS that `SpeechDetector` uses, so they never fall mid-word; if the speaker never pauses, a
-cut is forced anyway, because a rare clipped word beats quadratic cost.
+
+**Cuts only ever land in a real pause.** The longest quiet stretch just before each target
+boundary is preferred, found with the same windowed RMS that `SpeechDetector` uses. If the
+speaker has not paused by then the search keeps looking ahead, and if they never pause at all
+the remainder is transcribed whole, however long that takes. Waiting is the better trade: a
+cut through speech would have Parakeet invent a plausible wrong word on both sides of the
+join, and a wrong word is worse than a slow one.
 
 Ten pieces at 1,943 ms each is about **19 s instead of 63–90 s**. Short recordings, which is
 nearly all of them, are passed through untouched and are byte-for-byte unaffected.

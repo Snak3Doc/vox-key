@@ -10,8 +10,13 @@ namespace VoxKey.Core.Audio;
 /// than a hundred times the work.
 ///
 /// Cutting the recording into roughly half-minute pieces restores near-linear cost. Cuts land
-/// in silence — never mid-word — by looking for the longest quiet stretch near each target
-/// boundary, and the transcripts are joined back together afterwards.
+/// in silence — never mid-word — and the transcripts are joined back together afterwards.
+///
+/// A cut is only ever made at a genuine pause. If the speaker does not pause near the target
+/// boundary the search keeps looking ahead, and if they never pause at all the remainder is
+/// transcribed whole, however long that takes. Waiting longer is better than a clipped word:
+/// a cut through speech would have Parakeet invent a plausible wrong word on both sides of
+/// the join, and a wrong word is worse than a slow one.
 /// </summary>
 public static class AudioChunker
 {
@@ -21,7 +26,7 @@ public static class AudioChunker
     /// <summary>Target length for each piece, chosen from where the realtime factor is still flat.</summary>
     public const double TargetChunkSeconds = 30.0;
 
-    /// <summary>How far back from a target boundary to hunt for a pause.</summary>
+    /// <summary>How far back from a target boundary to prefer a pause before looking ahead.</summary>
     public const double SearchWindowSeconds = 8.0;
 
     /// <summary>A gap must be at least this long to count as a pause worth cutting at.</summary>
@@ -75,14 +80,19 @@ public static class AudioChunker
             }
 
             var target = start + targetLength;
-            var cut = FindPause(quiet, windowSamples, target, searchLength, minimumPauseWindows)
-                      ?? target;
+            var earliest = start + minimumLength;
+            var cut = FindPause(quiet, windowSamples, target, searchLength, minimumPauseWindows, earliest);
 
-            // Guarantee forward progress even if the search misbehaves.
-            cut = Math.Clamp(cut, start + minimumLength, samples.Length);
+            if (cut is null || cut.Value >= samples.Length)
+            {
+                // No pause left to cut at: transcribe the rest in one piece rather than
+                // slicing through speech.
+                chunks.Add(new Range(start, samples.Length));
+                break;
+            }
 
-            chunks.Add(new Range(start, cut));
-            start = cut;
+            chunks.Add(new Range(start, cut.Value));
+            start = cut.Value;
         }
 
         return chunks;
@@ -110,52 +120,103 @@ public static class AudioChunker
     }
 
     /// <summary>
-    /// Looks for the longest pause ending at or before <paramref name="target"/>, within
-    /// <paramref name="searchLength"/> samples of it, and returns its midpoint. Null when the
-    /// speaker simply did not pause.
+    /// Finds where to cut: the longest pause just before <paramref name="target"/> if there is
+    /// one, otherwise the first pause after it, however far ahead that is. Null when no pause
+    /// remains, which means the rest must be transcribed whole.
     /// </summary>
     private static int? FindPause(
         bool[] quiet,
         int windowSamples,
         int target,
         int searchLength,
-        int minimumPauseWindows)
+        int minimumPauseWindows,
+        int earliest)
     {
-        var lastWindow = Math.Min(target / windowSamples, quiet.Length - 1);
-        var firstWindow = Math.Max(0, (target - searchLength) / windowSamples);
+        var targetWindow = Math.Min(target / windowSamples, quiet.Length - 1);
+        var earliestWindow = Math.Max(0, earliest / windowSamples);
+
+        // Prefer a pause shortly before the target, so pieces stay near the target length.
+        var backFrom = Math.Max(earliestWindow, (target - searchLength) / windowSamples);
+        var best = LongestRun(quiet, backFrom, targetWindow, minimumPauseWindows);
+        if (best is not null)
+        {
+            return Midpoint(best.Value, windowSamples);
+        }
+
+        // Otherwise take the next pause whenever it comes. The piece runs long, and that is
+        // the intended trade: never cut through speech.
+        return FirstRun(quiet, targetWindow + 1, minimumPauseWindows) is { } next
+            ? Midpoint(next, windowSamples)
+            : null;
+    }
+
+    private static int Midpoint((int Start, int Length) run, int windowSamples) =>
+        (run.Start + (run.Length / 2)) * windowSamples;
+
+    /// <summary>The longest run of quiet windows in [first, last], if it is long enough.</summary>
+    private static (int Start, int Length)? LongestRun(bool[] quiet, int first, int last, int minimumWindows)
+    {
+        last = Math.Min(last, quiet.Length - 1);
 
         var bestStart = -1;
         var bestLength = 0;
         var runStart = -1;
 
-        for (var window = firstWindow; window <= lastWindow; window++)
+        for (var window = Math.Max(0, first); window <= last; window++)
         {
-            if (quiet[window])
-            {
-                if (runStart < 0)
-                {
-                    runStart = window;
-                }
-
-                var length = window - runStart + 1;
-                if (length > bestLength)
-                {
-                    bestLength = length;
-                    bestStart = runStart;
-                }
-            }
-            else
+            if (!quiet[window])
             {
                 runStart = -1;
+                continue;
+            }
+
+            if (runStart < 0)
+            {
+                runStart = window;
+            }
+
+            var length = window - runStart + 1;
+            if (length > bestLength)
+            {
+                bestLength = length;
+                bestStart = runStart;
             }
         }
 
-        if (bestLength < minimumPauseWindows)
+        return bestLength >= minimumWindows ? (bestStart, bestLength) : null;
+    }
+
+    /// <summary>The first long-enough run of quiet windows at or after <paramref name="first"/>.</summary>
+    private static (int Start, int Length)? FirstRun(bool[] quiet, int first, int minimumWindows)
+    {
+        var runStart = -1;
+
+        for (var window = Math.Max(0, first); window < quiet.Length; window++)
         {
-            return null;
+            if (!quiet[window])
+            {
+                runStart = -1;
+                continue;
+            }
+
+            if (runStart < 0)
+            {
+                runStart = window;
+            }
+
+            if (window - runStart + 1 >= minimumWindows)
+            {
+                // Extend to the full length of this pause so the cut lands in its middle.
+                var end = window;
+                while (end + 1 < quiet.Length && quiet[end + 1])
+                {
+                    end++;
+                }
+
+                return (runStart, end - runStart + 1);
+            }
         }
 
-        // Cut in the middle of the pause, so neither side clips a word.
-        return (bestStart + (bestLength / 2)) * windowSamples;
+        return null;
     }
 }

@@ -75,6 +75,26 @@ public sealed class DictationPipelineTests
     private static DictationJob SilentJob(int samples = 16_000) =>
         new(new float[samples], DateTime.UtcNow.AddSeconds(-1), DateTime.UtcNow, RecordingMode.Hold);
 
+    /// <summary>
+    /// A long recording that pauses every few seconds, as real dictation does. The chunker
+    /// only cuts at pauses, so continuous tone would deliberately stay in one piece.
+    /// </summary>
+    private static DictationJob LongJobWithPauses(double seconds)
+    {
+        const int rate = 16_000;
+        var audio = new float[(int)(rate * seconds)];
+
+        for (var i = 0; i < audio.Length; i++)
+        {
+            // 8 s of speech, then 0.4 s of quiet, repeating.
+            var inCycle = (i % (int)(rate * 8.4)) / (double)rate;
+            var loud = inCycle < 8.0;
+            audio[i] = loud ? (i % 2 == 0 ? 0.2f : -0.2f) : 0f;
+        }
+
+        return new DictationJob(audio, DateTime.UtcNow.AddSeconds(-seconds), DateTime.UtcNow, RecordingMode.HandsFree);
+    }
+
     private static async Task<T> WaitFor<T>(Func<T?> probe, TimeSpan? timeout = null) where T : class
     {
         var deadline = DateTime.UtcNow + (timeout ?? TimeSpan.FromSeconds(5));
@@ -162,14 +182,30 @@ public sealed class DictationPipelineTests
         var settings = new AppSettings { RulesCleanupEnabled = false, LlmCleanupEnabled = false };
         await using var pipeline = new DictationPipeline(asr, paster, () => settings);
 
-        // Five minutes: well past the chunking threshold.
-        pipeline.Enqueue(Job(samples: 16_000 * 300));
+        // Five minutes of speech with normal pauses: well past the chunking threshold.
+        pipeline.Enqueue(LongJobWithPauses(300));
 
         var result = await WaitFor(() => paster.Pasted.TryPeek(out var text) ? text : null);
 
         Assert.True(asr.SampleCounts.Count > 1, "a five-minute clip should reach the engine in pieces");
         Assert.Equal(16_000 * 300, asr.SampleCounts.Sum());
+        Assert.DoesNotContain(0, asr.SampleCounts);
         Assert.StartsWith("First part. Second part.", result);
+    }
+
+    [Fact]
+    public async Task ContinuousSpeechWithNoPausesIsTranscribedWhole()
+    {
+        // Accuracy over latency: cutting here would clip a word, so the engine gets it all.
+        var paster = new FakePaster();
+        var asr = new FakeAsr("One long sentence.");
+        await using var pipeline = new DictationPipeline(asr, paster, () => new AppSettings());
+
+        pipeline.Enqueue(Job(samples: 16_000 * 120));
+
+        await WaitFor(() => paster.Pasted.Count == 1 ? "done" : null);
+
+        Assert.Equal([16_000 * 120], asr.SampleCounts);
     }
 
     [Fact]

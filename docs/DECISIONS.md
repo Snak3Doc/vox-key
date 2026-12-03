@@ -332,14 +332,19 @@ the encoder's attention is quadratic in sequence length. Transcribing a long rec
 is the wrong shape of operation.
 
 `AudioChunker` splits anything over 40 s into ~30 s pieces, cutting in the middle of the
-longest pause near each boundary so a word is never clipped, and forcing a cut when the
-speaker does not pause at all. The pieces are transcribed in order and the transcripts
+longest pause near each boundary. The pieces are transcribed in order and the transcripts
 joined. That is about 19 s for five minutes rather than 63–90 s.
 
-Two deliberate limits. Recordings at or under 40 s — nearly all of them — take exactly the
-old path, so the common case carries no risk from this. And the split is on silence rather
-than fixed offsets, because fixed offsets would cut mid-word and Parakeet would invent a
-plausible wrong word on each side of the join.
+**A cut is only ever made at a genuine pause.** The first version forced a cut at the target
+when the speaker had not paused, trading accuracy for latency; that was the wrong default and
+was corrected. The search now looks ahead instead, and if there is no pause left the
+remainder is transcribed whole however long it takes. The reasoning is that a cut through
+speech makes Parakeet invent a plausible wrong word on *both* sides of the join — a silent
+corruption of the user's words — whereas the cost of not cutting is only waiting. Latency is
+visible and recoverable; a wrong word in pasted text is neither.
+
+Recordings at or under 40 s — nearly all of them — take exactly the old path, so the common
+case carries no risk from this.
 
 The remaining cost for a five-minute dictation is then the LLM's ~12 s, which is a separate
 question: its 2,048-token context is close to full at that length.
