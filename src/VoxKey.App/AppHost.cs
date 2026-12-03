@@ -141,6 +141,13 @@ public sealed class AppHost : IAsyncDisposable
                 _log.Info($"{_gpu.Info!.TotalMemoryMiB} MiB of VRAM: speech-to-text will use the GPU too.");
                 NativeLibraryLoader.AddSearchDirectory(_cudaRuntime.SpeechDirectoryFor(_cudaFlavour), _log);
             }
+            else
+            {
+                // Say which it is, so "running on cpu" further down does not read as a fault.
+                _log.Info($"Speech-to-text stays on the CPU: {_gpu.Info!.TotalMemoryMiB} MiB of " +
+                          $"VRAM is under the {CudaCatalog.GpuSpeechVramThresholdMiB} MiB needed " +
+                          "to hold the full-precision model alongside the cleanup model.");
+            }
         }
 
         _audio = new AudioCaptureService(_log);
@@ -158,7 +165,7 @@ public sealed class AppHost : IAsyncDisposable
             {
                 CudaNativeDirectory = _cudaRuntime.SpeechDirectoryFor(_cudaFlavour),
             }
-            : new ParakeetService(log: _log);
+            : new ParakeetService(preferCuda: false, log: _log);
         _llm = _gpu.SupportsLlmCleanup ? new LlmCleanupService(log: _log) : null;
         if (_llm is not null && _cudaFlavour is not null)
         {
