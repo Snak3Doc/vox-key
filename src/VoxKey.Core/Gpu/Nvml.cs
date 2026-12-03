@@ -51,6 +51,9 @@ internal static partial class Nvml
     [LibraryImport(Library, EntryPoint = "nvmlSystemGetCudaDriverVersion_v2")]
     internal static partial int GetCudaDriverVersion(out int version);
 
+    [LibraryImport(Library, EntryPoint = "nvmlDeviceGetCudaComputeCapability")]
+    internal static partial int GetComputeCapability(nint device, out int major, out int minor);
+
     [LibraryImport(Library, EntryPoint = "nvmlSystemGetDriverVersion")]
     internal static partial int GetDriverVersion(Span<byte> version, uint length);
 

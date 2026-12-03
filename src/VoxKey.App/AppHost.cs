@@ -57,6 +57,7 @@ public sealed class AppHost : IAsyncDisposable
     private DateTime _recordingStartedUtc;
     private ushort _hotkeyVirtualKey = VirtualKeys.RightControl;
     private CudaRuntimeService? _cudaRuntime;
+    private CudaFlavour? _cudaFlavour;
     private bool _disposed;
 
     public AppHost()
@@ -113,10 +114,22 @@ public sealed class AppHost : IAsyncDisposable
         // 4. Services.
         NativeLibraryLoader.TryPreferCudaNatives(_log);
 
-        // cuBLAS is downloaded on first run rather than bundled, so its folder has to be put
-        // on the DLL search path before llama.cpp goes looking for it.
+        // CUDA 13 cannot drive anything below compute capability 7.5, so the backend this
+        // card needs depends on the card. Whichever it is, it is downloaded rather than
+        // bundled, and its folder goes on the DLL search path before llama.cpp looks for it.
         _cudaRuntime = new CudaRuntimeService(log: _log);
-        NativeLibraryLoader.AddSearchDirectory(_cudaRuntime.Directory, _log);
+        _cudaFlavour = CudaCatalog.SelectFor(_gpu.Info);
+
+        if (_cudaFlavour is null)
+        {
+            _log.Warn($"AI cleanup will run on the CPU: {CudaCatalog.ExplainUnsupported(_gpu.Info)}");
+        }
+        else
+        {
+            _log.Info($"This GPU needs the {_cudaFlavour.Id} build of llama.cpp " +
+                      $"(compute capability {_gpu.Info!.ComputeCapabilityText}).");
+            NativeLibraryLoader.AddSearchDirectory(_cudaRuntime.DirectoryFor(_cudaFlavour), _log);
+        }
 
         _audio = new AudioCaptureService(_log);
         _cues = new SoundCueService(_log) { Enabled = _settings.SoundCuesEnabled };
@@ -128,6 +141,10 @@ public sealed class AppHost : IAsyncDisposable
 
         _asr = new ParakeetService(log: _log);
         _llm = _gpu.SupportsLlmCleanup ? new LlmCleanupService(log: _log) : null;
+        if (_llm is not null && _cudaFlavour is not null)
+        {
+            _llm.CudaDirectory = _cudaRuntime.DirectoryFor(_cudaFlavour);
+        }
         _pipeline = new DictationPipeline(_asr, new PasteService(_log), () => _settings, _llm, _log);
 
         WarnIfSavedMicrophoneIsMissing();
@@ -413,8 +430,10 @@ public sealed class AppHost : IAsyncDisposable
         var wantsLlm = _gpu.SupportsLlmCleanup && _settings.LlmCleanupEnabled;
         var missing = downloads.MissingModels(includeLlm: wantsLlm);
 
-        // cuBLAS is only worth fetching for a machine that will actually run the LLM on its GPU.
-        var needsCudaRuntime = wantsLlm && _cudaRuntime is { IsInstalled: false };
+        // Only worth fetching for a machine that will actually run the LLM on its GPU.
+        var needsCudaRuntime = wantsLlm
+                               && _cudaFlavour is not null
+                               && !_cudaRuntime!.IsInstalled(_cudaFlavour);
 
         if (missing.Count == 0 && !needsCudaRuntime)
         {
@@ -425,7 +444,8 @@ public sealed class AppHost : IAsyncDisposable
         _state.Parakeet = ModelStatus.Downloading;
 
         var window = new DownloadWindow(
-            new ModelDownloadViewModel(downloads, missing, _log, needsCudaRuntime ? _cudaRuntime : null),
+            new ModelDownloadViewModel(downloads, missing, _log,
+                needsCudaRuntime ? _cudaRuntime : null, _cudaFlavour),
             _theme);
         window.ShowDialog();
 

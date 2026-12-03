@@ -1,123 +1,182 @@
 using System.IO.Compression;
+using VoxKey.Core.Gpu;
 using VoxKey.Core.Logging;
 
 namespace VoxKey.Core.Downloads;
 
 /// <summary>
-/// Fetches the cuBLAS libraries llama.cpp needs to run the cleanup model on the GPU.
+/// Installs the CUDA build of llama.cpp that this machine's GPU can actually use, along with
+/// the NVIDIA libraries it links against.
 ///
-/// Nothing in the chain redistributes them: LLamaSharp ships <c>ggml-cuda.dll</c> but not the
-/// CUDA runtime it links against, and an NVIDIA driver provides only <c>nvcuda.dll</c>.
-/// Without them llama.cpp falls back to the CPU silently, at roughly ten seconds a dictation
+/// Nothing here is bundled, for two reasons. The libraries differ per CUDA generation and
+/// shipping both would mean 670 MB in the installer for 512 MB nobody uses. And NVIDIA's
+/// cuBLAS is their redistributable, so having the user's machine fetch it from NVIDIA avoids
+/// redistributing it at all (decisions 29, 32, 33).
+///
+/// Without any of this llama.cpp still runs, on the CPU, at roughly ten seconds a dictation
 /// instead of half a second.
-///
-/// They are downloaded on first run rather than bundled, which keeps the installer small
-/// enough to share and means a machine that cannot use them never fetches half a gigabyte it
-/// has no use for.
 /// </summary>
 public sealed class CudaRuntimeService
 {
-    /// <summary>NVIDIA's own redistributable package for CUDA 13, pinned.</summary>
-    public const string PackageUrl =
-        "https://files.pythonhosted.org/packages/a3/df/f1246959833e2c437db8be3e5b477f66b87f8817821ed40de6c7561c9a36/" +
-        "nvidia_cublas-13.8.0.4-py3-none-win_amd64.whl";
+    /// <summary>
+    /// Shipped in the CPU backend but not in either CUDA one, while ggml.dll imports it — so
+    /// the downloaded folder is incomplete until this is copied across from the app.
+    /// </summary>
+    public const string SharedCpuLibrary = "ggml-cpu.dll";
 
-    public const string PackageSha256 = "8c5494423bb8a46822cb6b0cb95d7fa4be2d7b96a31155dff083839ec8297910";
-
-    public const long PackageBytes = 423_266_897;
-
-    /// <summary>What llama.cpp's CUDA backend actually imports.</summary>
-    public static readonly string[] RequiredLibraries = ["cublas64_13.dll", "cublasLt64_13.dll"];
-
-    public const string DisplayName = "NVIDIA cuBLAS (GPU acceleration for AI cleanup)";
-
-    private readonly string _directory;
+    private readonly string _root;
     private readonly IAppLog _log;
     private readonly HttpClient _http;
 
-    public CudaRuntimeService(string? directory = null, HttpClient? http = null, IAppLog? log = null)
+    public CudaRuntimeService(string? root = null, HttpClient? http = null, IAppLog? log = null)
     {
-        _directory = directory ?? Path.Combine(AppPaths.LocalData, "runtime", "cuda13");
+        _root = root ?? Path.Combine(AppPaths.LocalData, "runtime");
         _log = log ?? NullLog.Instance;
-        _http = http ?? new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
+        _http = http ?? new HttpClient { Timeout = TimeSpan.FromMinutes(60) };
     }
 
-    /// <summary>Where the libraries live once installed. Added to the DLL search path at startup.</summary>
-    public string Directory => _directory;
+    /// <summary>Where a flavour's libraries live once installed.</summary>
+    public string DirectoryFor(CudaFlavour flavour) => Path.Combine(_root, flavour.Id);
+
+    /// <summary>True when every library the flavour needs is present and non-empty.</summary>
+    public bool IsInstalled(CudaFlavour flavour)
+    {
+        var directory = DirectoryFor(flavour);
+
+        return flavour.AllLibraries
+            .Append(SharedCpuLibrary)
+            .All(name => IsPresent(Path.Combine(directory, name)));
+    }
 
     /// <summary>
-    /// True when the libraries are available, either downloaded here or already sitting beside
-    /// the CUDA backend in the build output, which is how a developer machine has them.
-    /// </summary>
-    public bool IsInstalled => InstalledIn(_directory) || InstalledIn(BackendDirectory);
-
-    /// <summary>Where a build drops them, via the CompleteCudaBackend MSBuild target.</summary>
-    public static string BackendDirectory =>
-        Path.Combine(AppContext.BaseDirectory, "runtimes", "win-x64", "native", "cuda13");
-
-    /// <summary>
-    /// Downloads NVIDIA's package and extracts just the two libraries. The package itself is
-    /// deleted afterwards: it is 404 MB and nothing else in it is wanted.
+    /// Downloads and unpacks everything the flavour needs. Each archive is checksum-verified
+    /// before anything is taken out of it, and deleted afterwards.
     /// </summary>
     public async Task InstallAsync(
+        CudaFlavour flavour,
         IProgress<DownloadProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
-        if (IsInstalled)
+        ArgumentNullException.ThrowIfNull(flavour);
+
+        var directory = DirectoryFor(flavour);
+        Directory.CreateDirectory(directory);
+
+        var downloader = new FileDownloader(_http, _log);
+        var received = 0L;
+
+        foreach (var package in flavour.AllPackages)
         {
-            progress?.Report(new DownloadProgress(DisplayName, "cuBLAS", PackageBytes, PackageBytes));
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (package.Libraries.All(name => IsPresent(Path.Combine(directory, name))))
+            {
+                received += package.Bytes;
+                progress?.Report(new DownloadProgress(flavour.Id, package.DisplayName, received, flavour.TotalBytes));
+                continue;
+            }
+
+            var archive = Path.Combine(directory, $"{Sanitise(package.DisplayName)}.archive");
+            var alreadyDone = received;
+
+            await downloader.DownloadAsync(
+                package.Url, archive, package.Bytes, package.Sha256, package.DisplayName,
+                // Report against the whole job, so one bar covers all the packages.
+                new Progress<DownloadProgress>(update => progress?.Report(
+                    new DownloadProgress(flavour.Id, package.DisplayName,
+                        alreadyDone + update.BytesReceived, flavour.TotalBytes))),
+                flavour.Id,
+                cancellationToken).ConfigureAwait(false);
+
+            try
+            {
+                Extract(archive, directory, package);
+            }
+            finally
+            {
+                TryDelete(archive);
+            }
+
+            received += package.Bytes;
+            progress?.Report(new DownloadProgress(flavour.Id, package.DisplayName, received, flavour.TotalBytes));
+        }
+
+        CopySharedCpuLibrary(directory);
+
+        var missing = flavour.AllLibraries
+            .Append(SharedCpuLibrary)
+            .Where(name => !IsPresent(Path.Combine(directory, name)))
+            .ToArray();
+
+        if (missing.Length > 0)
+        {
+            throw new ModelDownloadException(
+                $"The {flavour.Id} download finished but {string.Join(", ", missing)} " +
+                "did not end up in place.");
+        }
+
+        _log.Info($"{flavour.Id} runtime installed to {directory}.");
+    }
+
+    /// <summary>
+    /// ggml.dll imports ggml-cpu.dll, which neither CUDA package ships — it comes with the
+    /// CPU backend that is bundled with the app. Without it the CUDA folder will not load at
+    /// all, which is a mistake this project has already made once (decision 31).
+    /// </summary>
+    private void CopySharedCpuLibrary(string directory)
+    {
+        var target = Path.Combine(directory, SharedCpuLibrary);
+        if (IsPresent(target))
+        {
             return;
         }
 
-        System.IO.Directory.CreateDirectory(_directory);
-        var archive = Path.Combine(_directory, "cublas-package.zip");
-
-        await new FileDownloader(_http, _log)
-            .DownloadAsync(PackageUrl, archive, PackageBytes, PackageSha256,
-                "cuBLAS", progress, DisplayName, cancellationToken)
-            .ConfigureAwait(false);
-
-        try
+        var source = FindBundledCpuLibrary();
+        if (source is null)
         {
-            Extract(archive);
-        }
-        finally
-        {
-            TryDelete(archive);
+            _log.Error($"Could not find {SharedCpuLibrary} in the app's CPU backend; " +
+                       "the CUDA backend will not load without it.");
+            return;
         }
 
-        if (!InstalledIn(_directory))
-        {
-            throw new ModelDownloadException(
-                "The cuBLAS package did not contain the expected libraries.");
-        }
-
-        _log.Info($"cuBLAS installed to {_directory}.");
+        File.Copy(source, target, overwrite: true);
+        _log.Info($"Copied {SharedCpuLibrary} into the {Path.GetFileName(directory)} folder.");
     }
 
-    private void Extract(string archivePath)
+    private static string? FindBundledCpuLibrary()
+    {
+        var natives = Path.Combine(AppContext.BaseDirectory, "runtimes", "win-x64", "native");
+        if (!Directory.Exists(natives))
+        {
+            return null;
+        }
+
+        // Any CPU variant's copy will do; they differ only in instruction set.
+        return Directory
+            .EnumerateFiles(natives, SharedCpuLibrary, SearchOption.AllDirectories)
+            .FirstOrDefault();
+    }
+
+    private void Extract(string archivePath, string directory, CudaPackage package)
     {
         using var zip = ZipFile.OpenRead(archivePath);
 
-        foreach (var wanted in RequiredLibraries)
+        foreach (var wanted in package.Libraries)
         {
             // Match on the leaf name only: paths inside an archive are never trusted.
             var entry = zip.Entries.FirstOrDefault(e =>
                 string.Equals(Path.GetFileName(e.FullName), wanted, StringComparison.OrdinalIgnoreCase))
-                ?? throw new ModelDownloadException($"The cuBLAS package is missing {wanted}.");
+                ?? throw new ModelDownloadException($"{package.DisplayName} is missing {wanted}.");
 
-            var target = Path.Combine(_directory, wanted);
-            entry.ExtractToFile(target, overwrite: true);
+            entry.ExtractToFile(Path.Combine(directory, wanted), overwrite: true);
             _log.Info($"Extracted {wanted} ({entry.Length:N0} bytes).");
         }
     }
 
-    private static bool InstalledIn(string directory) =>
-        RequiredLibraries.All(name =>
-        {
-            var path = Path.Combine(directory, name);
-            return File.Exists(path) && new FileInfo(path).Length > 0;
-        });
+    private static bool IsPresent(string path) => File.Exists(path) && new FileInfo(path).Length > 0;
+
+    private static string Sanitise(string name) =>
+        string.Concat(name.Select(c => char.IsLetterOrDigit(c) ? c : '-'));
 
     private static void TryDelete(string path)
     {

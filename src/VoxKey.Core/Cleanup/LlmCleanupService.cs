@@ -48,6 +48,9 @@ public sealed class LlmCleanupService : IDisposable
     private ModelParams? _parameters;
     private bool _disposed;
 
+    /// <summary>Folder holding the CUDA build for this card, when one has been installed.</summary>
+    public string? CudaDirectory { get; set; }
+
     public LlmCleanupService(string? modelPath = null, IAppLog? log = null)
     {
         _modelPath = modelPath ?? Path.Combine(
@@ -93,7 +96,7 @@ public sealed class LlmCleanupService : IDisposable
             Status = ModelStatus.Loading;
 
             // Must happen before the first native call, or LLamaSharp has already chosen.
-            LlamaRuntime.Configure(_log);
+            LlamaRuntime.Configure(_log, cudaDirectory: CudaDirectory);
 
             var stopwatch = Stopwatch.StartNew();
 

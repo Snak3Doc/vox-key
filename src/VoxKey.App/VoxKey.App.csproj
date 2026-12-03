@@ -25,7 +25,7 @@
          for dropping them into native\cuda next to the executable, which VoxKey prefers at
          runtime when present. -->
     <PackageReference Include="org.k2fsa.sherpa.onnx.runtime.win-x64" Version="2.0.1" />
-    <PackageReference Include="LLamaSharp.Backend.Cuda13.Windows" Version="0.30.0" />
+    <PackageReference Include="LLamaSharp.Backend.Cpu" Version="0.30.0" />
   </ItemGroup>
 
   <ItemGroup>

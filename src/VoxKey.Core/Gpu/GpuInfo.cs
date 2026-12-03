@@ -6,8 +6,21 @@ public sealed record GpuInfo(
     long TotalMemoryMiB,
     int CudaDriverVersion,
     string DriverVersion,
-    int DeviceCount)
+    int DeviceCount,
+    int ComputeCapabilityMajor = 0,
+    int ComputeCapabilityMinor = 0)
 {
+    /// <summary>
+    /// The card's architecture, as "7.5". This decides which CUDA toolchain can drive it at
+    /// all: CUDA 13 dropped everything below 7.5, so Maxwell, Pascal and Volta need CUDA 12.
+    /// </summary>
+    public string ComputeCapabilityText => ComputeCapabilityMajor > 0
+        ? $"{ComputeCapabilityMajor}.{ComputeCapabilityMinor}"
+        : "unknown";
+
+    /// <summary>Compute capability as a comparable number, e.g. 7.5 → 75. Zero when unknown.</summary>
+    public int ComputeCapability => (ComputeCapabilityMajor * 10) + ComputeCapabilityMinor;
+
     /// <summary>"12.8" style rendering of the packed NVML CUDA version.</summary>
     public string CudaDriverVersionText =>
         CudaDriverVersion > 0
@@ -16,7 +29,8 @@ public sealed record GpuInfo(
 
     public string VramText => $"{TotalMemoryMiB / 1024.0:0.#} GB";
 
-    public override string ToString() => $"{Name} · {VramText} · CUDA {CudaDriverVersionText}";
+    public override string ToString() =>
+        $"{Name} · {VramText} · CUDA {CudaDriverVersionText} · compute {ComputeCapabilityText}";
 }
 
 /// <summary>Why the GPU check failed, so the startup dialog can say something useful.</summary>

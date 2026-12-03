@@ -440,3 +440,33 @@ a strong copyleft one would want thought, though the question is weaker still gi
 NVIDIA's is redistributed.
 
 This is a reading of the licence text, not legal advice.
+
+## 33. The CUDA backend is chosen by the card's architecture, and downloaded (§10 step 27)
+
+A friend's GTX 1080 Ti exposed this. CUDA 13 dropped every architecture below compute
+capability 7.5 — Maxwell, Pascal and Volta — and NVIDIA's libraries followed, so a 1080 Ti
+(sm_61) cannot use the CUDA 13 backend at any driver version. The build shipped CUDA 13 only,
+which silently excluded every GTX 900 and 1000 series card and the Titan V from GPU cleanup.
+
+Decision 30 chose CUDA 13 over CUDA 12 because `ggml-cuda.dll` was 141 MB rather than 537 MB,
+and described the cost as "needs a 580-series driver". That was wrong: it is an architecture
+cutoff, permanent for those cards, not a driver version.
+
+Shipping both backends would mean 670 MB in the installer to cover one card or the other.
+Instead VoxKey now bundles neither: `GpuService` reads the compute capability through NVML,
+`CudaCatalog` picks the newest backend the card can run, and `CudaRuntimeService` downloads
+that one with the NVIDIA libraries it needs — cuBLAS for both, plus the CUDA runtime for
+CUDA 12, which does not link it statically the way CUDA 13 does.
+
+| Card | Backend | Download |
+|---|---|---|
+| Turing and newer (≥ 7.5) | cuda13 | ~527 MB |
+| Maxwell to Volta (5.0–7.2) | cuda12 | ~758 MB |
+| Older than Maxwell | none | CPU cleanup, explained in the log |
+
+The installer went from 128.5 MB to **13.3 MB**, since only the CPU backend is bundled now —
+and that bundle is what supplies `ggml-cpu.dll`, which both CUDA packages import but neither
+ships (decision 31). The service copies it into the downloaded folder and refuses to report
+success without it.
+
+This reverses decision 30, which was made without knowing CUDA 13's architecture floor.

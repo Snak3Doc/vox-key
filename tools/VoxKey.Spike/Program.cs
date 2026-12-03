@@ -487,19 +487,33 @@ static async Task<int> PipelineAsync(double recordSeconds, string? asrModelDirec
 }
 
 /// <summary>
-/// Downloads and installs the cuBLAS libraries exactly as first run does, on the console so
-/// the download and extraction can be watched.
+/// Installs the CUDA build this machine's GPU needs, exactly as first run does, on the
+/// console so the download and extraction can be watched.
 /// </summary>
 static async Task<int> CudaRuntimeAsync()
 {
     var log = new ConsoleLog();
-    var runtime = new CudaRuntimeService(log: log);
+    var gpu = new GpuService(log).Detect();
 
-    Console.WriteLine($"Target: {runtime.Directory}");
+    Console.WriteLine(gpu.Info is null ? "No GPU detected." : $"GPU: {gpu.Info}");
 
-    if (runtime.IsInstalled)
+    var flavour = CudaCatalog.SelectFor(gpu.Info);
+    if (flavour is null)
     {
-        Console.WriteLine("cuBLAS is already installed.");
+        Console.Error.WriteLine(CudaCatalog.ExplainUnsupported(gpu.Info));
+        return 1;
+    }
+
+    var runtime = new CudaRuntimeService(log: log);
+    var directory = runtime.DirectoryFor(flavour);
+
+    Console.WriteLine($"Needs: {flavour.Id}  ({flavour.TotalBytes / (1024.0 * 1024):N0} MB over " +
+                      $"{flavour.AllPackages.Count} package(s))");
+    Console.WriteLine($"Target: {directory}");
+
+    if (runtime.IsInstalled(flavour))
+    {
+        Console.WriteLine($"{flavour.Id} is already installed.");
         return 0;
     }
 
@@ -513,14 +527,13 @@ static async Task<int> CudaRuntimeAsync()
         }
 
         lastPercent = percent;
-        Console.WriteLine($"  {percent,3}%  ({update.BytesReceived / (1024.0 * 1024):N0} / " +
-                          $"{update.TotalBytes / (1024.0 * 1024):N0} MB)");
+        Console.WriteLine($"  {percent,3}%  {update.FileName}");
     });
 
     try
     {
         var started = DateTime.UtcNow;
-        await runtime.InstallAsync(progress);
+        await runtime.InstallAsync(flavour, progress);
         Console.WriteLine($"Installed in {(DateTime.UtcNow - started).TotalSeconds:N0}s");
     }
     catch (ModelDownloadException ex)
@@ -529,9 +542,9 @@ static async Task<int> CudaRuntimeAsync()
         return 1;
     }
 
-    foreach (var name in CudaRuntimeService.RequiredLibraries)
+    foreach (var name in flavour.AllLibraries.Append(CudaRuntimeService.SharedCpuLibrary))
     {
-        var path = Path.Combine(runtime.Directory, name);
+        var path = Path.Combine(directory, name);
         Console.WriteLine($"  {new FileInfo(path).Length / (1024.0 * 1024),8:N1} MB  {name}");
     }
 

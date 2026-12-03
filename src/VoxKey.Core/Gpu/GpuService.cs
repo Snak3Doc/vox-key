@@ -75,7 +75,15 @@ public sealed class GpuService
                 cuda = cudaVersion;
             }
 
-            var info = new GpuInfo(name, totalMiB, cuda, driverVersion, (int)count);
+            var major = 0;
+            var minor = 0;
+            if (Nvml.GetComputeCapability(device, out var capMajor, out var capMinor) == Nvml.Success)
+            {
+                major = capMajor;
+                minor = capMinor;
+            }
+
+            var info = new GpuInfo(name, totalMiB, cuda, driverVersion, (int)count, major, minor);
             _log.Info($"GPU: {info} (devices: {count}, driver {driverVersion})");
 
             if (cuda > 0 && cuda < MinimumCudaDriverVersion)

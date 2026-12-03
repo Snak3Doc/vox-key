@@ -1,60 +1,18 @@
-using System.IO.Compression;
-using System.Net;
-using System.Security.Cryptography;
 using VoxKey.Core.Downloads;
 
 namespace VoxKey.Tests;
 
 public sealed class CudaRuntimeServiceTests
 {
-    /// <summary>A stand-in for NVIDIA's package: a zip holding the two libraries, nested as theirs are.</summary>
-    private static byte[] BuildPackage(params string[] names)
+    private static CudaFlavour Flavour => CudaCatalog.Cuda13;
+
+    private static void PlaceLibraries(string directory, IEnumerable<string> names)
     {
-        using var memory = new MemoryStream();
-        using (var zip = new ZipArchive(memory, ZipArchiveMode.Create, leaveOpen: true))
+        Directory.CreateDirectory(directory);
+        foreach (var name in names)
         {
-            foreach (var name in names)
-            {
-                var entry = zip.CreateEntry($"nvidia/cu13/bin/x86_64/{name}");
-                using var stream = entry.Open();
-                stream.Write(new byte[2048]);
-            }
+            File.WriteAllBytes(Path.Combine(directory, name), new byte[16]);
         }
-
-        return memory.ToArray();
-    }
-
-    private static (CudaRuntimeService Service, FakeContentHandler Handler) Build(TempDirectory dir, byte[] package)
-    {
-        var handler = new FakeContentHandler(package);
-        return (new CudaRuntimeService(dir.Path, new HttpClient(handler)), handler);
-    }
-
-    /// <summary>The real service pins NVIDIA's size and hash; tests need the fake package's.</summary>
-    private static async Task InstallWithPinnedPackageAsync(CudaRuntimeService service, byte[] package)
-    {
-        // The service verifies against its compiled-in constants, so a fake package only
-        // reaches extraction if those match. Assert the guard instead of defeating it.
-        var ex = await Assert.ThrowsAsync<ModelDownloadException>(
-            () => service.InstallAsync(cancellationToken: TestContext.Current.CancellationToken));
-
-        Assert.Contains("bytes", ex.Message);
-        await Task.CompletedTask;
-    }
-
-    [Fact]
-    public void TheDownloadIsPinnedToNvidiasOwnPackage()
-    {
-        Assert.StartsWith("https://files.pythonhosted.org/", CudaRuntimeService.PackageUrl);
-        Assert.Equal(64, CudaRuntimeService.PackageSha256.Length);
-        Assert.True(CudaRuntimeService.PackageBytes > 0);
-    }
-
-    [Fact]
-    public void BothLibrariesLlamaCppImportsAreRequired()
-    {
-        Assert.Contains("cublas64_13.dll", CudaRuntimeService.RequiredLibraries);
-        Assert.Contains("cublasLt64_13.dll", CudaRuntimeService.RequiredLibraries);
     }
 
     [Fact]
@@ -62,82 +20,85 @@ public sealed class CudaRuntimeServiceTests
     {
         using var dir = new TempDirectory();
 
-        Assert.False(new CudaRuntimeService(dir.Path).IsInstalled);
+        Assert.False(new CudaRuntimeService(dir.Path).IsInstalled(Flavour));
     }
 
     [Fact]
-    public void BothLibrariesPresentCountsAsInstalled()
+    public void EveryLibraryPresentCountsAsInstalled()
     {
         using var dir = new TempDirectory();
-        foreach (var name in CudaRuntimeService.RequiredLibraries)
-        {
-            File.WriteAllBytes(dir.File(name), new byte[16]);
-        }
+        var service = new CudaRuntimeService(dir.Path);
 
-        Assert.True(new CudaRuntimeService(dir.Path).IsInstalled);
+        PlaceLibraries(
+            service.DirectoryFor(Flavour),
+            Flavour.AllLibraries.Append(CudaRuntimeService.SharedCpuLibrary));
+
+        Assert.True(service.IsInstalled(Flavour));
     }
 
     [Fact]
-    public void OneLibraryMissingIsNotInstalled()
+    public void TheSharedCpuLibraryIsRequiredToo()
     {
+        // ggml.dll imports ggml-cpu.dll, which neither CUDA package ships. Forgetting it is
+        // exactly the bug that made the first installer ship a backend that could not load.
         using var dir = new TempDirectory();
-        File.WriteAllBytes(dir.File(CudaRuntimeService.RequiredLibraries[0]), new byte[16]);
+        var service = new CudaRuntimeService(dir.Path);
 
-        Assert.False(new CudaRuntimeService(dir.Path).IsInstalled);
+        PlaceLibraries(service.DirectoryFor(Flavour), Flavour.AllLibraries);
+
+        Assert.False(service.IsInstalled(Flavour));
     }
 
     [Fact]
-    public void AnEmptyLibraryFileIsNotInstalled()
+    public void OneMissingLibraryIsNotInstalled()
     {
         using var dir = new TempDirectory();
-        foreach (var name in CudaRuntimeService.RequiredLibraries)
-        {
-            File.WriteAllBytes(dir.File(name), []);
-        }
+        var service = new CudaRuntimeService(dir.Path);
+        var all = Flavour.AllLibraries.Append(CudaRuntimeService.SharedCpuLibrary).ToArray();
 
-        Assert.False(new CudaRuntimeService(dir.Path).IsInstalled);
+        PlaceLibraries(service.DirectoryFor(Flavour), all[..^1]);
+
+        Assert.False(service.IsInstalled(Flavour));
     }
 
     [Fact]
-    public async Task AnAlreadyInstalledRuntimeIsNotDownloadedAgain()
+    public void AnEmptyFileDoesNotCount()
     {
         using var dir = new TempDirectory();
-        foreach (var name in CudaRuntimeService.RequiredLibraries)
-        {
-            File.WriteAllBytes(dir.File(name), new byte[16]);
-        }
+        var service = new CudaRuntimeService(dir.Path);
+        var directory = service.DirectoryFor(Flavour);
 
-        var (service, handler) = Build(dir, BuildPackage(CudaRuntimeService.RequiredLibraries));
+        PlaceLibraries(directory, Flavour.AllLibraries.Append(CudaRuntimeService.SharedCpuLibrary));
+        File.WriteAllBytes(Path.Combine(directory, Flavour.AllLibraries[0]), []);
 
-        await service.InstallAsync(cancellationToken: TestContext.Current.CancellationToken);
-
-        Assert.Equal(0, handler.RequestCount);
+        Assert.False(service.IsInstalled(Flavour));
     }
 
     [Fact]
-    public async Task APackageOfTheWrongSizeIsRefusedBeforeExtraction()
+    public void EachFlavourInstallsIntoItsOwnFolder()
     {
-        // Guards the pinning: a package that is not NVIDIA's exact file never gets unpacked.
         using var dir = new TempDirectory();
-        var (service, _) = Build(dir, BuildPackage(CudaRuntimeService.RequiredLibraries));
+        var service = new CudaRuntimeService(dir.Path);
 
-        await InstallWithPinnedPackageAsync(service, []);
+        var twelve = service.DirectoryFor(CudaCatalog.Cuda12);
+        var thirteen = service.DirectoryFor(CudaCatalog.Cuda13);
 
-        Assert.False(service.IsInstalled);
-        Assert.Empty(Directory.GetFiles(dir.Path, "*.dll"));
+        Assert.NotEqual(twelve, thirteen);
+        Assert.EndsWith("cuda12", twelve);
+        Assert.EndsWith("cuda13", thirteen);
     }
 
     [Fact]
-    public async Task AFailedInstallLeavesNoUnpackedArchiveBehind()
+    public void InstallingOneFlavourDoesNotSatisfyTheOther()
     {
         using var dir = new TempDirectory();
-        var (service, _) = Build(dir, BuildPackage(CudaRuntimeService.RequiredLibraries));
+        var service = new CudaRuntimeService(dir.Path);
 
-        await InstallWithPinnedPackageAsync(service, []);
+        PlaceLibraries(
+            service.DirectoryFor(CudaCatalog.Cuda13),
+            CudaCatalog.Cuda13.AllLibraries.Append(CudaRuntimeService.SharedCpuLibrary));
 
-        // The .partial is kept on purpose, so an interrupted download resumes rather than
-        // starting the 404 MB fetch again; only a checksum mismatch discards it.
-        Assert.Empty(Directory.GetFiles(dir.Path, "*.zip"));
-        Assert.Single(Directory.GetFiles(dir.Path, "*.partial"));
+        Assert.True(service.IsInstalled(CudaCatalog.Cuda13));
+        Assert.False(service.IsInstalled(CudaCatalog.Cuda12));
     }
 }

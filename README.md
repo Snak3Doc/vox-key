@@ -11,9 +11,11 @@ See [resources/SPEC.md](resources/SPEC.md) for the full specification this imple
 - Windows 10 1809+ or Windows 11, x64
 - An NVIDIA GPU with a CUDA 12+ driver (the app refuses to start without one)
 - 6 GB+ VRAM for the optional AI cleanup pass; below that it runs with rule-based cleanup only
-- A CUDA 13 driver (580 series or newer) to run that cleanup **on the GPU**. On an older
-  driver it falls back to the CPU, which works but takes seconds per dictation rather than
-  half a second — see [docs/MODELS.md](docs/MODELS.md)
+- For cleanup **on the GPU**, a card of compute capability 5.0 or newer (GTX 900 series and
+  up). VoxKey detects the architecture and downloads the CUDA build that card can use — CUDA
+  13 for Turing and newer, CUDA 12 for Maxwell, Pascal and Volta, which CUDA 13 dropped.
+  Anything older falls back to CPU cleanup, which works but takes seconds per dictation
+  rather than half a second — see [docs/MODELS.md](docs/MODELS.md)
 - [.NET 10 SDK](https://dotnet.microsoft.com/download) to build
 
 ## Build and run
@@ -43,10 +45,11 @@ dotnet publish tools/VoxKey.GpuCheck -c Release -r win-x64 --self-contained fals
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer/VoxKey.iss
 ```
 
-Produces `installer/Output/VoxKey-1.0.0-setup.exe`, about 128 MB: a per-user install needing
+Produces `installer/Output/VoxKey-1.0.0-setup.exe`, about 13 MB: a per-user install needing
 no admin rights, which runs the bundled NVML probe first and refuses to install without a
-usable NVIDIA GPU. Most of the size is llama.cpp's CUDA backend; cuBLAS is not bundled and is
-fetched on first run instead — see [docs/DECISIONS.md](docs/DECISIONS.md) entries 29–30.
+usable NVIDIA GPU. No CUDA libraries are bundled — VoxKey reads the card's architecture on
+first run and downloads the backend it can actually use, since CUDA 13 and CUDA 12 cover
+different generations. See [docs/DECISIONS.md](docs/DECISIONS.md) entries 29–33.
 
 It is unsigned, so the first person to run it sees SmartScreen's "More info → Run anyway".
 

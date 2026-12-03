@@ -19,16 +19,19 @@ public sealed class ModelDownloadRow : ObservableObject
         TotalBytes = model.TotalBytes;
     }
 
-    public ModelDownloadRow(CudaRuntimeService cudaRuntime)
+    public ModelDownloadRow(CudaRuntimeService cudaRuntime, CudaFlavour flavour)
     {
         CudaRuntime = cudaRuntime;
-        DisplayName = CudaRuntimeService.DisplayName;
-        TotalBytes = CudaRuntimeService.PackageBytes;
+        CudaFlavour = flavour;
+        DisplayName = $"GPU acceleration for AI cleanup ({flavour.Id})";
+        TotalBytes = flavour.TotalBytes;
     }
 
     public ModelDefinition? Model { get; }
 
     public CudaRuntimeService? CudaRuntime { get; }
+
+    public CudaFlavour? CudaFlavour { get; }
 
     public string DisplayName { get; }
 
@@ -84,16 +87,17 @@ public sealed class ModelDownloadViewModel : ObservableObject
         ModelDownloadService downloads,
         IReadOnlyList<ModelDefinition> models,
         IAppLog? log = null,
-        CudaRuntimeService? cudaRuntime = null)
+        CudaRuntimeService? cudaRuntime = null,
+        CudaFlavour? cudaFlavour = null)
     {
         _downloads = downloads;
         _log = log ?? NullLog.Instance;
 
         Rows = [.. models.Select(model => new ModelDownloadRow(model))];
 
-        if (cudaRuntime is not null)
+        if (cudaRuntime is not null && cudaFlavour is not null)
         {
-            Rows.Add(new ModelDownloadRow(cudaRuntime));
+            Rows.Add(new ModelDownloadRow(cudaRuntime, cudaFlavour));
         }
     }
 
@@ -154,9 +158,9 @@ public sealed class ModelDownloadViewModel : ObservableObject
         {
             foreach (var row in Rows)
             {
-                if (row.CudaRuntime is { } runtime)
+                if (row.CudaRuntime is { } runtime && row.CudaFlavour is { } flavour)
                 {
-                    if (runtime.IsInstalled)
+                    if (runtime.IsInstalled(flavour))
                     {
                         Complete(row);
                         continue;
@@ -164,6 +168,7 @@ public sealed class ModelDownloadViewModel : ObservableObject
 
                     row.Status = "Downloading…";
                     await runtime.InstallAsync(
+                        flavour,
                         new Progress<DownloadProgress>(update =>
                         {
                             row.Fraction = update.Fraction;

@@ -29,7 +29,7 @@ public static class LlamaRuntime
     /// still works (slowly). Safe to call repeatedly; only the first call does anything.
     /// </summary>
     /// <param name="verbose">Log llama.cpp's own chatter too, which the spike wants.</param>
-    public static void Configure(IAppLog? log = null, bool verbose = false)
+    public static void Configure(IAppLog? log = null, bool verbose = false, string? cudaDirectory = null)
     {
         log ??= NullLog.Instance;
 
@@ -60,7 +60,7 @@ public static class LlamaRuntime
                 // no — then never even looks in the CUDA backend folder. Naming the library
                 // outright skips that guess. The absolute path also makes Windows resolve
                 // ggml-cuda.dll and cuBLAS from the same folder.
-                if (FindCudaBackend() is { } cuda)
+                if (FindCudaBackend(cudaDirectory) is { } cuda)
                 {
                     NativeLibraryConfig.All.WithLibrary(cuda.Llama, cuda.Mtmd);
                     SelectedBackend = Path.GetFileName(Path.GetDirectoryName(cuda.Llama));
@@ -106,14 +106,23 @@ public static class LlamaRuntime
     /// Looks for a CUDA build of llama.cpp in the backend folders LLamaSharp's NuGet packages
     /// lay down, newest CUDA first. Returns null when only CPU builds are present.
     /// </summary>
-    private static (string Llama, string? Mtmd)? FindCudaBackend()
+    private static (string Llama, string? Mtmd)? FindCudaBackend(string? downloaded)
     {
-        var root = Path.Combine(AppContext.BaseDirectory, "runtimes", "win-x64", "native");
-
-        foreach (var flavour in (string[])["cuda13", "cuda12"])
+        // The downloaded folder for this card's CUDA generation comes first; the build output
+        // is the fallback, which is how a developer machine has it.
+        var candidates = new List<string>();
+        if (!string.IsNullOrEmpty(downloaded))
         {
-            var directory = Path.Combine(root, flavour);
+            candidates.Add(downloaded);
+        }
+
+        var root = Path.Combine(AppContext.BaseDirectory, "runtimes", "win-x64", "native");
+        candidates.AddRange(new[] { "cuda13", "cuda12" }.Select(name => Path.Combine(root, name)));
+
+        foreach (var directory in candidates)
+        {
             var llama = Path.Combine(directory, "llama.dll");
+
 
             // ggml-cuda.dll is the part that actually needs cuBLAS; without it there is no
             // point selecting this folder.
