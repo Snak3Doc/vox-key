@@ -2,6 +2,7 @@ using System.Diagnostics;
 using SherpaOnnx;
 using VoxKey.Core.Audio;
 using VoxKey.Core.Downloads;
+using VoxKey.Core.Gpu;
 using VoxKey.Core.Logging;
 using VoxKey.Core.Models;
 
@@ -31,6 +32,18 @@ public sealed class ParakeetService : IAsrEngine
         _preferCuda = preferCuda;
         _log = log ?? NullLog.Instance;
     }
+
+    /// <summary>
+    /// Folder holding sherpa-onnx's CUDA build, when GPU speech has been installed. Set this
+    /// and point the service at the full-precision model to run speech on the GPU.
+    /// </summary>
+    public string? CudaNativeDirectory { get; init; }
+
+    /// <summary>
+    /// True when the model's weights actually went into VRAM. Measured rather than assumed,
+    /// because ONNX Runtime falls back to the CPU quietly.
+    /// </summary>
+    public bool RunningOnGpu { get; private set; }
 
     public ModelStatus Status { get; private set; } = ModelStatus.NotInstalled;
 
@@ -103,6 +116,13 @@ public sealed class ParakeetService : IAsrEngine
             }
 
             Status = ModelStatus.Loading;
+
+            // A CUDA build dropped in for this service takes precedence over anything loaded
+            // globally, and is what makes GPU speech possible at all.
+            if (CudaNativeDirectory is not null)
+            {
+                NativeLibraryLoader.TryPreferCudaNativesIn(CudaNativeDirectory, _log);
+            }
 
             // Only ask for CUDA when the CUDA natives are actually loaded. The CPU build of
             // sherpa-onnx accepts provider="cuda", prints "Fallback to cpu!" and carries on,
@@ -208,9 +228,14 @@ public sealed class ParakeetService : IAsrEngine
         }
     }
 
+    /// <summary>A GPU load of the full-precision model moves gigabytes; a CPU fallback none.</summary>
+    private const long GpuLoadThresholdMiB = 512;
+
     private bool TryLoad(string provider)
     {
         var stopwatch = Stopwatch.StartNew();
+        var gpu = new GpuService();
+        var vramBefore = gpu.TryGetMemoryUsage(out var usedBefore, out _) ? usedBefore : -1;
 
         try
         {
@@ -250,8 +275,25 @@ public sealed class ParakeetService : IAsrEngine
             _recognizer = recognizer;
             Provider = provider;
             Status = ModelStatus.Ready;
+
+            // ONNX Runtime reports success for a CUDA session that quietly ran on the CPU, so
+            // check whether anything actually moved into VRAM.
+            RunningOnGpu = provider == CudaProvider && vramBefore >= 0
+                           && new GpuService().TryGetMemoryUsage(out var usedAfter, out _)
+                           && usedAfter - vramBefore > GpuLoadThresholdMiB;
             _log.Info($"Parakeet loaded on {provider} in {stopwatch.ElapsedMilliseconds} ms " +
-                      $"({Path.GetFileName(files.Encoder)}).");
+                      $"({Path.GetFileName(files.Encoder)}" +
+                      $"{(provider == CudaProvider ? RunningOnGpu ? ", in VRAM" : ", but NOT in VRAM" : string.Empty)}).");
+
+            if (provider == CudaProvider && !RunningOnGpu)
+            {
+                // Asked for CUDA and got the CPU: better to fall back to the int8 model, which
+                // is faster on the CPU than the full-precision one.
+                recognizer.Dispose();
+                _recognizer = null;
+                Status = ModelStatus.Loading;
+                return false;
+            }
             return true;
         }
         catch (Exception ex) when (ex is DllNotFoundException

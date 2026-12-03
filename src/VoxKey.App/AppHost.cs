@@ -58,6 +58,9 @@ public sealed class AppHost : IAsyncDisposable
     private ushort _hotkeyVirtualKey = VirtualKeys.RightControl;
     private CudaRuntimeService? _cudaRuntime;
     private CudaFlavour? _cudaFlavour;
+
+    /// <summary>Set when this card has room to run speech-to-text on the GPU as well.</summary>
+    private bool _gpuSpeech;
     private bool _disposed;
 
     public AppHost()
@@ -129,6 +132,15 @@ public sealed class AppHost : IAsyncDisposable
             _log.Info($"This GPU needs the {_cudaFlavour.Id} build of llama.cpp " +
                       $"(compute capability {_gpu.Info!.ComputeCapabilityText}).");
             NativeLibraryLoader.AddSearchDirectory(_cudaRuntime.DirectoryFor(_cudaFlavour), _log);
+
+            // Speech goes on the GPU only when there is room for it alongside the cleanup
+            // model. Below the threshold the int8 model on the CPU is both faster and safer.
+            _gpuSpeech = CudaCatalog.SupportsGpuSpeech(_gpu.Info);
+            if (_gpuSpeech)
+            {
+                _log.Info($"{_gpu.Info!.TotalMemoryMiB} MiB of VRAM: speech-to-text will use the GPU too.");
+                NativeLibraryLoader.AddSearchDirectory(_cudaRuntime.SpeechDirectoryFor(_cudaFlavour), _log);
+            }
         }
 
         _audio = new AudioCaptureService(_log);
@@ -139,7 +151,14 @@ public sealed class AppHost : IAsyncDisposable
         _machine = new HotkeyStateMachine(_settings.Hotkey, _settings.HandsFreeMax);
         _hotkeyVirtualKey = VirtualKeys.Resolve(_settings.Hotkey.Key, VirtualKeys.RightControl);
 
-        _asr = new ParakeetService(log: _log);
+        _asr = _gpuSpeech && _cudaFlavour is not null
+            ? new ParakeetService(
+                Path.Combine(AppPaths.ModelsDirectory, ModelCatalog.ParakeetGpu.FolderName),
+                log: _log)
+            {
+                CudaNativeDirectory = _cudaRuntime.SpeechDirectoryFor(_cudaFlavour),
+            }
+            : new ParakeetService(log: _log);
         _llm = _gpu.SupportsLlmCleanup ? new LlmCleanupService(log: _log) : null;
         if (_llm is not null && _cudaFlavour is not null)
         {
@@ -428,14 +447,24 @@ public sealed class AppHost : IAsyncDisposable
     {
         var downloads = new ModelDownloadService(log: _log);
         var wantsLlm = _gpu.SupportsLlmCleanup && _settings.LlmCleanupEnabled;
-        var missing = downloads.MissingModels(includeLlm: wantsLlm);
+        var missing = downloads.MissingModels(includeLlm: wantsLlm).ToList();
+
+        // The full-precision model is only worth its 2.4 GB on a card that can run it.
+        if (_gpuSpeech && !downloads.IsInstalled(ModelCatalog.ParakeetGpu))
+        {
+            missing.Add(ModelCatalog.ParakeetGpu);
+        }
 
         // Only worth fetching for a machine that will actually run the LLM on its GPU.
         var needsCudaRuntime = wantsLlm
                                && _cudaFlavour is not null
                                && !_cudaRuntime!.IsInstalled(_cudaFlavour);
 
-        if (missing.Count == 0 && !needsCudaRuntime)
+        var needsSpeechRuntime = _gpuSpeech
+                                 && _cudaFlavour is not null
+                                 && !_cudaRuntime!.IsSpeechInstalled(_cudaFlavour);
+
+        if (missing.Count == 0 && !needsCudaRuntime && !needsSpeechRuntime)
         {
             return true;
         }
@@ -445,7 +474,8 @@ public sealed class AppHost : IAsyncDisposable
 
         var window = new DownloadWindow(
             new ModelDownloadViewModel(downloads, missing, _log,
-                needsCudaRuntime ? _cudaRuntime : null, _cudaFlavour),
+                needsCudaRuntime ? _cudaRuntime : null, _cudaFlavour,
+                needsSpeechRuntime ? _cudaRuntime : null),
             _theme);
         window.ShowDialog();
 
@@ -467,7 +497,17 @@ public sealed class AppHost : IAsyncDisposable
 
         if (_asr.Status == ModelStatus.Ready)
         {
-            _log.Info($"Hotkey is live; Parakeet is running on {_asr.Provider}.");
+            _log.Info($"Hotkey is live; Parakeet is running on {_asr.Provider}" +
+                      $"{(_asr.RunningOnGpu ? " (in VRAM)" : string.Empty)}.");
+        }
+        else if (_gpuSpeech)
+        {
+            // The GPU attempt failed; the int8 model on the CPU is the dependable fallback.
+            _log.Warn("GPU speech-to-text did not load; falling back to the CPU model.");
+            _asr.Dispose();
+            _asr = new ParakeetService(preferCuda: false, log: _log);
+            _asr.Load();
+            SetParakeetStatus(_asr.Status);
         }
 
         if (_llm is null || !_settings.LlmCleanupEnabled)

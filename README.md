@@ -16,6 +16,10 @@ See [resources/SPEC.md](resources/SPEC.md) for the full specification this imple
   13 for Turing and newer, CUDA 12 for Maxwell, Pascal and Volta, which CUDA 13 dropped.
   Anything older falls back to CPU cleanup, which works but takes seconds per dictation
   rather than half a second — see [docs/MODELS.md](docs/MODELS.md)
+- 10 GB+ VRAM puts **speech-to-text on the GPU too**, which is 6x faster (33 ms against
+  205 ms). VoxKey decides this per machine and fetches the full-precision model and
+  sherpa-onnx's CUDA build on first run — about 3.6 GB extra, so cards below the threshold
+  are not asked to download it. See [docs/DECISIONS.md](docs/DECISIONS.md) entry 34
 - [.NET 10 SDK](https://dotnet.microsoft.com/download) to build
 
 ## Build and run
@@ -32,7 +36,8 @@ GPU (a 404 MB download from NVIDIA, checksum-verified). Skip it and everything s
 but AI cleanup runs on the CPU at roughly ten seconds per dictation instead of half a second
 — see [docs/MODELS.md](docs/MODELS.md).
 
-On first run VoxKey downloads its speech models (~3.2 GB) into
+On first run VoxKey downloads its speech models (~3.4 GB, or ~7 GB on a card that clears the
+10 GB VRAM gate and runs speech on the GPU) into
 `%LocalAppData%\VoxKey\models`, verifying every file against a SHA-256 pinned in
 [`ModelCatalog.cs`](src/VoxKey.Core/Downloads/ModelCatalog.cs). Downloads resume if
 interrupted.
@@ -59,7 +64,7 @@ It is unsigned, so the first person to run it sees SmartScreen's "More info → 
 |---|---|
 | `src/VoxKey.Core` | Everything testable without a UI: settings, the hotkey state machine, audio capture, cleanup rules, the LLM safety net, the job pipeline, model downloads, GPU detection |
 | `src/VoxKey.App` | WPF: tray icon, overlay pill, Settings, dialogs, the keyboard hook, paste mechanics, theming |
-| `tests/VoxKey.Tests` | xUnit v3 — 258 tests covering the state machine, cleanup rules, safety net, settings, downloads, audio gating and chunking, and the pipeline |
+| `tests/VoxKey.Tests` | xUnit v3 — 305 tests covering the state machine, cleanup rules, safety net, settings, downloads, CUDA backend selection, audio gating and chunking, and the pipeline |
 | `tools/VoxKey.GpuCheck` | Tiny NVML probe the installer runs before copying any files |
 | `tools/VoxKey.Spike` | Developer smoke tests: list microphones, record a clip, query the GPU, re-pin model checksums, and run the whole model pipeline headlessly |
 | `tools/VoxKey.UiPreview` | Renders every window to PNG in both themes, checks the clipboard round-trip, and probes what the paste step makes of the focused window |
@@ -73,7 +78,7 @@ GPU, with 2.7 GB of VRAM in use.
 Verified by hand: push-to-talk, hands-free, Esc-cancel, shortcut passthrough, the
 no-text-field and admin-window fallbacks, microphone unplug and reconnect, back-to-back
 dictations, the five-minute hands-free cap, and Discord and Chrome as paste targets. Real use
-found five bugs that 258 unit tests did not, all since fixed:
+found five bugs that the unit tests did not, all since fixed:
 
 - the cleanup model reasoning out loud and blowing its token budget
 - the elevation check reading a refusal that never came, so text was pasted at a window that
@@ -94,9 +99,15 @@ an elevated process; that trade was declined. Starting a dictation in an ordinar
 *finishing* it with an admin window in focus does work: the text is left on the clipboard with
 an "Admin window – copied" notice. See [docs/DECISIONS.md](docs/DECISIONS.md) entries 24–25.
 
-Not done: the remaining manual checks (VS Code, Slack, Windows Terminal, multi-monitor at
-mixed DPI, theme switching while running), and installing on a machine that has never had
-VoxKey, where the first run has to fetch the models and cuBLAS from scratch.
+Not done, and worth being plain about: nothing here has run on a card other than a 6 GB
+RTX 3060 Laptop. The CUDA 12 path for Pascal and the GPU speech-to-text path above 10 GB of
+VRAM are both built and unit-tested but have never executed on hardware that would take them
+— a GTX 1080 Ti is the intended first test of both. Each has a measured fallback (CPU cleanup,
+CPU speech) that VoxKey drops to when the GPU attempt does not verify.
+
+Also outstanding: the remaining manual checks (VS Code, Slack, Windows Terminal, multi-monitor
+at mixed DPI, theme switching while running), and installing on a machine that has never had
+VoxKey, where the first run has to fetch everything from scratch.
 
 ## Using it
 

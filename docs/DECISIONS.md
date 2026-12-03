@@ -470,3 +470,45 @@ ships (decision 31). The service copies it into the downloaded folder and refuse
 success without it.
 
 This reverses decision 30, which was made without knowing CUDA 13's architecture floor.
+
+## 34. Speech-to-text moves onto the GPU on a card with 10 GB of VRAM (§12)
+
+The measurements in decision 15 were taken on a 6 GB RTX 3060 Laptop, where fp32 ASR on the
+GPU is 6x faster (33 ms against 205 ms) but leaves the cleanup model 15 MiB of headroom and
+collapses it from 500 ms to ~4,900 ms. That made the whole pipeline 7x slower, so the shipping
+configuration put ASR on the CPU — a conclusion about *that card*, not about the approach.
+
+A card with room makes it a clear win. VoxKey now decides per machine:
+
+| VRAM | Speech-to-text | Extra first-run download |
+|---|---|---|
+| < 10 GB | int8 on the CPU, 205 ms | none |
+| ≥ 10 GB | fp32 on the GPU, 33 ms | fp32 export (2.4 GB) + sherpa-onnx CUDA build and cuDNN (~1.2 GB) |
+
+**Why 10 GB and not 8.** The two models are 2,701 MiB and 3,375 MiB of weights, 6,076 MiB
+before a single compute buffer. An 8 GB card would clear that with ~2 GB spare; the 2B
+experiment ran fine on 1,115 MiB, so 8 GB would very likely work. But the failure mode is not
+a graceful one — it is llama.cpp spilling and cleanup going ten times slower — and nobody here
+has an 8 GB card to find the cliff on. 10 GB covers the cards this actually matters for
+(1080 Ti, 3080, 4070 Ti Super and up) with roughly 4 GB to spare, and a card under it loses
+170 ms a dictation, which nobody notices. `CudaCatalog.GpuSpeechVramThresholdMiB` is one
+constant if that turns out to be too cautious.
+
+**Three things had to be separated.** The fp32 export is a different Hugging Face repo and
+keeps its encoder weights in an external 2.4 GB `encoder.weights` file, so it gets its own
+model folder. sherpa-onnx's CUDA build is a different package from llama.cpp's CUDA backend
+and needs cuDNN, which llama.cpp does not, so it installs into `{flavour}-speech` alongside
+rather than into the cleanup backend's folder. A card can therefore have cleanup on the GPU
+and speech on the CPU, which is what every card under the gate does.
+
+**It still has to prove it worked.** sherpa-onnx's CPU build accepts `provider="cuda"`, prints
+"Fallback to cpu!" and carries on, which would have VoxKey reporting the GPU while running on
+the CPU. `ParakeetService` asks for CUDA only once the CUDA natives are loaded, runs a
+one-frame decode, and checks that VRAM actually grew by more than 512 MiB — if it did not, the
+load is treated as failed and `AppHost` falls back to the int8 model on the CPU, which is why
+that model is downloaded on every machine regardless.
+
+**Untested on real hardware.** Nobody on this project has a 10 GB card. The fp32-on-GPU and
+VRAM numbers are measured, but the cuDNN download, the Pascal path and the whole gate above
+10 GB are unverified — a 1080 Ti is the intended first test. The fallback exists for exactly
+this reason.

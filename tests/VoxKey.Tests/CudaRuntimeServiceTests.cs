@@ -101,4 +101,106 @@ public sealed class CudaRuntimeServiceTests
         Assert.True(service.IsInstalled(CudaCatalog.Cuda13));
         Assert.False(service.IsInstalled(CudaCatalog.Cuda12));
     }
+
+    // ---------------- GPU speech-to-text ----------------
+
+    [Fact]
+    public void TheSpeechRuntimeInstallsBesideTheCleanupBackend()
+    {
+        using var dir = new TempDirectory();
+        var service = new CudaRuntimeService(dir.Path);
+
+        var cleanup = service.DirectoryFor(Flavour);
+        var speech = service.SpeechDirectoryFor(Flavour);
+
+        Assert.NotEqual(cleanup, speech);
+        Assert.EndsWith("cuda13-speech", speech);
+    }
+
+    [Fact]
+    public void EverySpeechLibraryPresentCountsAsInstalled()
+    {
+        using var dir = new TempDirectory();
+        var service = new CudaRuntimeService(dir.Path);
+
+        PlaceLibraries(service.SpeechDirectoryFor(Flavour), Flavour.SpeechLibraries);
+
+        Assert.True(service.IsSpeechInstalled(Flavour));
+    }
+
+    [Fact]
+    public void OneMissingSpeechLibraryIsNotInstalled()
+    {
+        // A partial cuDNN is the likely failure: ONNX Runtime loads its pieces by plain name
+        // at the first convolution, long after the recogniser reported itself ready.
+        using var dir = new TempDirectory();
+        var service = new CudaRuntimeService(dir.Path);
+        var all = Flavour.SpeechLibraries.ToArray();
+
+        PlaceLibraries(service.SpeechDirectoryFor(Flavour), all[..^1]);
+
+        Assert.False(service.IsSpeechInstalled(Flavour));
+    }
+
+    [Fact]
+    public void AnEmptySpeechFolderIsNotInstalled()
+    {
+        using var dir = new TempDirectory();
+
+        Assert.False(new CudaRuntimeService(dir.Path).IsSpeechInstalled(Flavour));
+    }
+
+    [Fact]
+    public void TheCleanupBackendDoesNotSatisfyTheSpeechRuntime()
+    {
+        // Two separate downloads - having one must never be read as having the other.
+        using var dir = new TempDirectory();
+        var service = new CudaRuntimeService(dir.Path);
+
+        PlaceLibraries(
+            service.DirectoryFor(Flavour),
+            Flavour.AllLibraries.Append(CudaRuntimeService.SharedCpuLibrary));
+
+        Assert.True(service.IsInstalled(Flavour));
+        Assert.False(service.IsSpeechInstalled(Flavour));
+    }
+
+    [Fact]
+    public void TheSpeechRuntimeDoesNotSatisfyTheCleanupBackend()
+    {
+        using var dir = new TempDirectory();
+        var service = new CudaRuntimeService(dir.Path);
+
+        PlaceLibraries(service.SpeechDirectoryFor(Flavour), Flavour.SpeechLibraries);
+
+        Assert.True(service.IsSpeechInstalled(Flavour));
+        Assert.False(service.IsInstalled(Flavour));
+    }
+
+    [Fact]
+    public void EachFlavourKeepsItsOwnSpeechFolder()
+    {
+        using var dir = new TempDirectory();
+        var service = new CudaRuntimeService(dir.Path);
+
+        PlaceLibraries(
+            service.SpeechDirectoryFor(CudaCatalog.Cuda12),
+            CudaCatalog.Cuda12.SpeechLibraries);
+
+        Assert.True(service.IsSpeechInstalled(CudaCatalog.Cuda12));
+        Assert.False(service.IsSpeechInstalled(CudaCatalog.Cuda13));
+    }
+
+    [Fact]
+    public void AnEmptySpeechFileDoesNotCount()
+    {
+        using var dir = new TempDirectory();
+        var service = new CudaRuntimeService(dir.Path);
+        var directory = service.SpeechDirectoryFor(Flavour);
+
+        PlaceLibraries(directory, Flavour.SpeechLibraries);
+        File.WriteAllBytes(Path.Combine(directory, Flavour.SpeechLibraries[0]), []);
+
+        Assert.False(service.IsSpeechInstalled(Flavour));
+    }
 }

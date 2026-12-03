@@ -51,11 +51,17 @@ public static partial class NativeLibraryLoader
     /// one. An absolute path also makes Windows search the DLL's own folder for its
     /// dependencies (onnxruntime, cuDNN, cuBLAS).
     /// </summary>
-    public static bool TryPreferCudaNatives(IAppLog? log = null)
+    public static bool TryPreferCudaNatives(IAppLog? log = null) =>
+        TryPreferCudaNativesIn(Path.Combine(AppContext.BaseDirectory, CudaFolderName), log);
+
+    /// <summary>
+    /// The same, for a folder chosen at runtime — used for the sherpa-onnx CUDA build that is
+    /// downloaded per GPU architecture rather than shipped.
+    /// </summary>
+    public static bool TryPreferCudaNativesIn(string directory, IAppLog? log = null)
     {
         log ??= NullLog.Instance;
 
-        var directory = Path.Combine(AppContext.BaseDirectory, CudaFolderName);
         var path = Path.Combine(directory, SherpaLibrary);
 
         if (!File.Exists(path))

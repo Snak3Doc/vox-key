@@ -38,6 +38,49 @@ public sealed class CudaRuntimeService
     /// <summary>Where a flavour's libraries live once installed.</summary>
     public string DirectoryFor(CudaFlavour flavour) => Path.Combine(_root, flavour.Id);
 
+    /// <summary>Where the GPU speech libraries live once installed.</summary>
+    public string SpeechDirectoryFor(CudaFlavour flavour) =>
+        Path.Combine(_root, flavour.Id + "-speech");
+
+    /// <summary>True when every library GPU speech-to-text needs is present.</summary>
+    public bool IsSpeechInstalled(CudaFlavour flavour)
+    {
+        var directory = SpeechDirectoryFor(flavour);
+        return flavour.SpeechLibraries.Count > 0
+               && flavour.SpeechLibraries.All(name => IsPresent(Path.Combine(directory, name)));
+    }
+
+    /// <summary>
+    /// Downloads sherpa-onnx's CUDA build and cuDNN, which ONNX Runtime needs for the
+    /// full-precision model's convolutions. Only called for cards with VRAM to spare.
+    /// </summary>
+    public async Task InstallSpeechAsync(
+        CudaFlavour flavour,
+        IProgress<DownloadProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(flavour);
+
+        var directory = SpeechDirectoryFor(flavour);
+        Directory.CreateDirectory(directory);
+
+        await InstallPackagesAsync(flavour.SpeechRuntime, directory, flavour.Id + " speech",
+            flavour.SpeechBytes, progress, cancellationToken).ConfigureAwait(false);
+
+        var missing = flavour.SpeechLibraries
+            .Where(name => !IsPresent(Path.Combine(directory, name)))
+            .ToArray();
+
+        if (missing.Length > 0)
+        {
+            throw new ModelDownloadException(
+                $"The {flavour.Id} speech download finished but {string.Join(", ", missing)} " +
+                "did not end up in place.");
+        }
+
+        _log.Info($"{flavour.Id} GPU speech runtime installed to {directory}.");
+    }
+
     /// <summary>True when every library the flavour needs is present and non-empty.</summary>
     public bool IsInstalled(CudaFlavour flavour)
     {
@@ -62,44 +105,8 @@ public sealed class CudaRuntimeService
         var directory = DirectoryFor(flavour);
         Directory.CreateDirectory(directory);
 
-        var downloader = new FileDownloader(_http, _log);
-        var received = 0L;
-
-        foreach (var package in flavour.AllPackages)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            if (package.Libraries.All(name => IsPresent(Path.Combine(directory, name))))
-            {
-                received += package.Bytes;
-                progress?.Report(new DownloadProgress(flavour.Id, package.DisplayName, received, flavour.TotalBytes));
-                continue;
-            }
-
-            var archive = Path.Combine(directory, $"{Sanitise(package.DisplayName)}.archive");
-            var alreadyDone = received;
-
-            await downloader.DownloadAsync(
-                package.Url, archive, package.Bytes, package.Sha256, package.DisplayName,
-                // Report against the whole job, so one bar covers all the packages.
-                new Progress<DownloadProgress>(update => progress?.Report(
-                    new DownloadProgress(flavour.Id, package.DisplayName,
-                        alreadyDone + update.BytesReceived, flavour.TotalBytes))),
-                flavour.Id,
-                cancellationToken).ConfigureAwait(false);
-
-            try
-            {
-                Extract(archive, directory, package);
-            }
-            finally
-            {
-                TryDelete(archive);
-            }
-
-            received += package.Bytes;
-            progress?.Report(new DownloadProgress(flavour.Id, package.DisplayName, received, flavour.TotalBytes));
-        }
+        await InstallPackagesAsync(flavour.AllPackages, directory, flavour.Id,
+            flavour.TotalBytes, progress, cancellationToken).ConfigureAwait(false);
 
         CopySharedCpuLibrary(directory);
 
@@ -116,6 +123,57 @@ public sealed class CudaRuntimeService
         }
 
         _log.Info($"{flavour.Id} runtime installed to {directory}.");
+    }
+
+    /// <summary>
+    /// Downloads and unpacks a set of pinned packages into one folder, reporting progress
+    /// against the whole job so a single bar covers them all.
+    /// </summary>
+    private async Task InstallPackagesAsync(
+        IReadOnlyList<CudaPackage> packages,
+        string directory,
+        string groupId,
+        long totalBytes,
+        IProgress<DownloadProgress>? progress,
+        CancellationToken cancellationToken)
+    {
+        var downloader = new FileDownloader(_http, _log);
+        var received = 0L;
+
+        foreach (var package in packages)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (package.Libraries.All(name => IsPresent(Path.Combine(directory, name))))
+            {
+                received += package.Bytes;
+                progress?.Report(new DownloadProgress(groupId, package.DisplayName, received, totalBytes));
+                continue;
+            }
+
+            var archive = Path.Combine(directory, $"{Sanitise(package.DisplayName)}.archive");
+            var alreadyDone = received;
+
+            await downloader.DownloadAsync(
+                package.Url, archive, package.Bytes, package.Sha256, package.DisplayName,
+                new Progress<DownloadProgress>(update => progress?.Report(
+                    new DownloadProgress(groupId, package.DisplayName,
+                        alreadyDone + update.BytesReceived, totalBytes))),
+                groupId,
+                cancellationToken).ConfigureAwait(false);
+
+            try
+            {
+                Extract(archive, directory, package);
+            }
+            finally
+            {
+                TryDelete(archive);
+            }
+
+            received += package.Bytes;
+            progress?.Report(new DownloadProgress(groupId, package.DisplayName, received, totalBytes));
+        }
     }
 
     /// <summary>
@@ -159,6 +217,16 @@ public sealed class CudaRuntimeService
 
     private void Extract(string archivePath, string directory, CudaPackage package)
     {
+        // sherpa-onnx publishes its CUDA build as .tar.bz2, which .NET cannot read: it has
+        // gzip, deflate and brotli but no bzip2. Rather than take a dependency for one
+        // archive, this shells out to the tar that ships with Windows 10 1809 and later -
+        // the same floor this app already targets.
+        if (package.Url.EndsWith(".tar.bz2", StringComparison.OrdinalIgnoreCase))
+        {
+            ExtractTarBz2(archivePath, directory, package);
+            return;
+        }
+
         using var zip = ZipFile.OpenRead(archivePath);
 
         foreach (var wanted in package.Libraries)
@@ -170,6 +238,57 @@ public sealed class CudaRuntimeService
 
             entry.ExtractToFile(Path.Combine(directory, wanted), overwrite: true);
             _log.Info($"Extracted {wanted} ({entry.Length:N0} bytes).");
+        }
+    }
+
+    private void ExtractTarBz2(string archivePath, string directory, CudaPackage package)
+    {
+        var staging = Path.Combine(directory, "unpack");
+        Directory.CreateDirectory(staging);
+
+        try
+        {
+            var tar = Path.Combine(Environment.SystemDirectory, "tar.exe");
+            var startInfo = new System.Diagnostics.ProcessStartInfo(tar)
+            {
+                // -C keeps everything inside the staging folder.
+                ArgumentList = { "-xf", archivePath, "-C", staging },
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardError = true,
+            };
+
+            using var process = System.Diagnostics.Process.Start(startInfo)
+                ?? throw new ModelDownloadException($"Could not run {tar} to unpack {package.DisplayName}.");
+
+            var error = process.StandardError.ReadToEnd();
+            if (!process.WaitForExit(TimeSpan.FromMinutes(10)) || process.ExitCode != 0)
+            {
+                throw new ModelDownloadException(
+                    $"Unpacking {package.DisplayName} failed: {error.Trim()}");
+            }
+
+            // Take only the libraries asked for, by leaf name: archive paths are not trusted.
+            foreach (var wanted in package.Libraries)
+            {
+                var found = Directory
+                    .EnumerateFiles(staging, wanted, SearchOption.AllDirectories)
+                    .FirstOrDefault()
+                    ?? throw new ModelDownloadException($"{package.DisplayName} is missing {wanted}.");
+
+                File.Copy(found, Path.Combine(directory, wanted), overwrite: true);
+                _log.Info($"Extracted {wanted} ({new FileInfo(found).Length:N0} bytes).");
+            }
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(staging, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
         }
     }
 

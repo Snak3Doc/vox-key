@@ -99,4 +99,89 @@ public sealed class CudaCatalogTests
         Assert.True(CudaCatalog.Cuda13.TotalBytes < CudaCatalog.Cuda12.TotalBytes);
         Assert.Equal("cuda13", CudaCatalog.SelectFor(Card("RTX 3060", 8, 6))?.Id);
     }
+
+    // ---------------- GPU speech-to-text ----------------
+
+    [Theory]
+    // The gate is 10 GB: enough for the fp32 speech model (3,375 MiB) and the cleanup model
+    // (2,701 MiB) with real room left, because running them with 15 MiB spare was measured
+    // to collapse cleanup from 500 ms to ~4,900 ms (docs/MODELS.md).
+    [InlineData(6_144, false)]  // RTX 3060 Laptop - this project's card
+    [InlineData(8_192, false)]  // fits on paper, too little headroom to risk
+    [InlineData(10_239, false)] // just under
+    [InlineData(10_240, true)]  // exactly the threshold
+    [InlineData(11_264, true)]  // GTX 1080 Ti
+    [InlineData(24_576, true)]  // RTX 4090
+    public void SpeechGoesOnTheGpuOnlyWithRealVramHeadroom(long vramMiB, bool expected)
+    {
+        Assert.Equal(expected, CudaCatalog.SupportsGpuSpeech(Card("card", 8, 6, vramMiB)));
+    }
+
+    [Fact]
+    public void APascalCardWithRoomStillGetsGpuSpeech()
+    {
+        // The 1080 Ti is the case this was built for: 11 GB, but CUDA 12 only.
+        var card = Card("GeForce GTX 1080 Ti", 6, 1, 11_264);
+
+        Assert.True(CudaCatalog.SupportsGpuSpeech(card));
+        Assert.Equal("cuda12", CudaCatalog.SelectFor(card)!.Id);
+    }
+
+    [Fact]
+    public void ACardWithNoBackendNeverGetsGpuSpeech()
+    {
+        // All the VRAM in the world is no use without a CUDA build for the architecture.
+        Assert.False(CudaCatalog.SupportsGpuSpeech(Card("GeForce GTX 780", 3, 5, 24_576)));
+        Assert.False(CudaCatalog.SupportsGpuSpeech(null));
+    }
+
+    [Fact]
+    public void EverySpeechPackageIsPinned()
+    {
+        // AllPackages deliberately excludes the speech runtime, so the pinning check above
+        // does not cover these.
+        foreach (var flavour in CudaCatalog.All)
+        {
+            Assert.NotEmpty(flavour.SpeechRuntime);
+
+            foreach (var package in flavour.SpeechRuntime)
+            {
+                Assert.True(package.Bytes > 0, $"{flavour.Id}/{package.DisplayName} has no size");
+                Assert.Equal(64, package.Sha256.Length);
+                Assert.StartsWith("https://", package.Url);
+                Assert.NotEmpty(package.Libraries);
+            }
+
+            Assert.Equal(flavour.SpeechRuntime.Sum(p => p.Bytes), flavour.SpeechBytes);
+        }
+    }
+
+    [Fact]
+    public void TheSpeechRuntimeBringsSherpaAndCudnn()
+    {
+        foreach (var flavour in CudaCatalog.All)
+        {
+            // ONNX Runtime loads cuDNN by plain name for the fp32 encoder's convolutions.
+            Assert.Contains(flavour.SpeechLibraries, name => name.StartsWith("cudnn64_"));
+            Assert.Contains("onnxruntime_providers_cuda.dll", flavour.SpeechLibraries);
+            Assert.Contains("sherpa-onnx-c-api.dll", flavour.SpeechLibraries);
+        }
+    }
+
+    [Fact]
+    public void TheSpeechRuntimeIsSeparateFromTheCleanupBackend()
+    {
+        // Two independent downloads: a card can have cleanup on the GPU and speech on the
+        // CPU, which is what every card under the VRAM gate does.
+        foreach (var flavour in CudaCatalog.All)
+        {
+            Assert.DoesNotContain("llama.dll", flavour.SpeechLibraries);
+            Assert.DoesNotContain(flavour.AllLibraries, name => name.StartsWith("sherpa-onnx"));
+
+            // The cleanup backend's advertised size must not include the speech download,
+            // or the first-run dialog would quote a figure twice the real one.
+            Assert.Equal(flavour.AllPackages.Sum(p => p.Bytes), flavour.TotalBytes);
+            Assert.DoesNotContain(flavour.SpeechRuntime, package => flavour.AllPackages.Contains(package));
+        }
+    }
 }

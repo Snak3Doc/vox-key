@@ -17,8 +17,19 @@ public sealed record CudaFlavour(
     string Id,
     int MinimumComputeCapability,
     CudaPackage Backend,
-    IReadOnlyList<CudaPackage> Runtime)
+    IReadOnlyList<CudaPackage> Runtime,
+    IReadOnlyList<CudaPackage> SpeechRuntime)
 {
+    /// <summary>
+    /// What speech-to-text needs on top of the LLM backend: sherpa-onnx's CUDA build and
+    /// cuDNN, which ONNX Runtime needs for the fp32 model's convolutions. Only downloaded on
+    /// a card with room to spare (see <see cref="CudaCatalog.SupportsGpuSpeech"/>).
+    /// </summary>
+    public long SpeechBytes => SpeechRuntime.Sum(package => package.Bytes);
+
+    public IReadOnlyList<string> SpeechLibraries =>
+        [.. SpeechRuntime.SelectMany(package => package.Libraries)];
+
     /// <summary>Everything that must be fetched, backend first.</summary>
     public IReadOnlyList<CudaPackage> AllPackages => [Backend, .. Runtime];
 
@@ -67,6 +78,30 @@ public static class CudaCatalog
                 "8c5494423bb8a46822cb6b0cb95d7fa4be2d7b96a31155dff083839ec8297910",
                 423_266_897,
                 ["cublas64_13.dll", "cublasLt64_13.dll"]),
+        ],
+        [
+            new CudaPackage(
+                "sherpa-onnx CUDA 13 build",
+                "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.1/" +
+                "sherpa-onnx-v2.0.1-cuda-13.x-cudnn-9.x-onnxruntime1.28.2-win-x64-cuda.tar.bz2",
+                "206f56c80cca702ca564fb21e48462f4210a13f941de32c336a4c6debb1e9efb",
+                480_541_871,
+                [
+                    "sherpa-onnx-c-api.dll", "sherpa-onnx-cxx-api.dll",
+                    "onnxruntime.dll", "onnxruntime_providers_cuda.dll",
+                    "onnxruntime_providers_shared.dll",
+                ]),
+            new CudaPackage(
+                "NVIDIA cuDNN",
+                "https://files.pythonhosted.org/packages/48/9c/26e6bdd31c97c389aa565b49c916be0dec17dd61dad6cd33fee286d1b946/" +
+                "nvidia_cudnn_cu13-9.28.1.4-py3-none-win_amd64.whl",
+                "73d874c6bd8a1c75ca040228f77c4e163efe9bab3b65bd85914e2b7334ac68ee",
+                407_060_000,
+                [
+                    "cudnn64_9.dll", "cudnn_graph64_9.dll", "cudnn_engines_precompiled64_9.dll",
+                    "cudnn_engines_runtime_compiled64_9.dll", "cudnn_heuristic64_9.dll",
+                    "cudnn_ops64_9.dll", "cudnn_adv64_9.dll", "cudnn_cnn64_9.dll",
+                ]),
         ]);
 
     /// <summary>
@@ -98,9 +133,54 @@ public static class CudaCatalog
                 "8e018af8fa02363876860388bd10ccb89eb9ab8fb0aa749aaf58430a9f7c4891",
                 3_591_604,
                 ["cudart64_12.dll"]),
+        ],
+        [
+            new CudaPackage(
+                "sherpa-onnx CUDA 12 build",
+                "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.1/" +
+                "sherpa-onnx-v2.0.1-cuda-12.x-cudnn-9.x-onnxruntime1.28.2-win-x64-cuda.tar.bz2",
+                "cd983fa95431a8a08555b15005e1effd0b771f161d30f7f3bd52d518da48f6b6",
+                597_231_017,
+                [
+                    "sherpa-onnx-c-api.dll", "sherpa-onnx-cxx-api.dll",
+                    "onnxruntime.dll", "onnxruntime_providers_cuda.dll",
+                    "onnxruntime_providers_shared.dll",
+                ]),
+            new CudaPackage(
+                "NVIDIA cuDNN",
+                "https://files.pythonhosted.org/packages/6f/5c/f77147ce7e27a4e9087fb34b0539ff085c68e7093e96ee85576fe31fe064/" +
+                "nvidia_cudnn_cu12-9.9.0.52-py3-none-win_amd64.whl",
+                "d53036b7edad1a85b5d59580defc91e30326746fde21ffc701eb8b4d4695eca1",
+                767_785_830,
+                [
+                    "cudnn64_9.dll", "cudnn_graph64_9.dll", "cudnn_engines_precompiled64_9.dll",
+                    "cudnn_engines_runtime_compiled64_9.dll", "cudnn_heuristic64_9.dll",
+                    "cudnn_ops64_9.dll", "cudnn_adv64_9.dll", "cudnn_cnn64_9.dll",
+                ]),
         ]);
 
     public static IReadOnlyList<CudaFlavour> All { get; } = [Cuda13, Cuda12];
+
+    /// <summary>
+    /// How much VRAM a card needs before speech-to-text is worth putting on the GPU too.
+    ///
+    /// Measured on this project's hardware: the fp32 speech model takes 3,375 MiB and the
+    /// cleanup model 2,701 MiB, so both together are about 6.1 GB. Running them with 15 MiB
+    /// to spare was tried and was a disaster — cleanup collapsed from 500 ms to 4,900 ms — so
+    /// this leaves roughly 4 GB of room rather than finding out where the cliff actually is.
+    /// A card under this keeps speech on the CPU, which costs about 170 ms a dictation.
+    /// </summary>
+    public const long GpuSpeechVramThresholdMiB = 10_240;
+
+    /// <summary>
+    /// True when this card has room for the speech model on the GPU alongside the cleanup
+    /// model, and a CUDA build exists for its architecture.
+    /// </summary>
+    public static bool SupportsGpuSpeech(GpuInfo? gpu) =>
+        gpu is not null
+        && gpu.TotalMemoryMiB >= GpuSpeechVramThresholdMiB
+        && SelectFor(gpu) is not null
+        && SelectFor(gpu)!.SpeechRuntime.Count > 0;
 
     /// <summary>
     /// The newest flavour the card can run, or null when it cannot run either and AI cleanup

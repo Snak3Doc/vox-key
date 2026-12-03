@@ -19,13 +19,19 @@ public sealed class ModelDownloadRow : ObservableObject
         TotalBytes = model.TotalBytes;
     }
 
-    public ModelDownloadRow(CudaRuntimeService cudaRuntime, CudaFlavour flavour)
+    public ModelDownloadRow(CudaRuntimeService cudaRuntime, CudaFlavour flavour, bool forSpeech = false)
     {
         CudaRuntime = cudaRuntime;
         CudaFlavour = flavour;
-        DisplayName = $"GPU acceleration for AI cleanup ({flavour.Id})";
-        TotalBytes = flavour.TotalBytes;
+        ForSpeech = forSpeech;
+        DisplayName = forSpeech
+            ? $"GPU acceleration for speech-to-text ({flavour.Id})"
+            : $"GPU acceleration for AI cleanup ({flavour.Id})";
+        TotalBytes = forSpeech ? flavour.SpeechBytes : flavour.TotalBytes;
     }
+
+    /// <summary>True when this row installs the speech runtime rather than the LLM backend.</summary>
+    public bool ForSpeech { get; }
 
     public ModelDefinition? Model { get; }
 
@@ -88,7 +94,8 @@ public sealed class ModelDownloadViewModel : ObservableObject
         IReadOnlyList<ModelDefinition> models,
         IAppLog? log = null,
         CudaRuntimeService? cudaRuntime = null,
-        CudaFlavour? cudaFlavour = null)
+        CudaFlavour? cudaFlavour = null,
+        CudaRuntimeService? speechRuntime = null)
     {
         _downloads = downloads;
         _log = log ?? NullLog.Instance;
@@ -98,6 +105,11 @@ public sealed class ModelDownloadViewModel : ObservableObject
         if (cudaRuntime is not null && cudaFlavour is not null)
         {
             Rows.Add(new ModelDownloadRow(cudaRuntime, cudaFlavour));
+        }
+
+        if (speechRuntime is not null && cudaFlavour is not null)
+        {
+            Rows.Add(new ModelDownloadRow(speechRuntime, cudaFlavour, forSpeech: true));
         }
     }
 
@@ -160,23 +172,24 @@ public sealed class ModelDownloadViewModel : ObservableObject
             {
                 if (row.CudaRuntime is { } runtime && row.CudaFlavour is { } flavour)
                 {
-                    if (runtime.IsInstalled(flavour))
+                    if (row.ForSpeech ? runtime.IsSpeechInstalled(flavour) : runtime.IsInstalled(flavour))
                     {
                         Complete(row);
                         continue;
                     }
 
                     row.Status = "Downloading…";
-                    await runtime.InstallAsync(
-                        flavour,
-                        new Progress<DownloadProgress>(update =>
-                        {
-                            row.Fraction = update.Fraction;
-                            row.Status = update.Fraction >= 1
-                                ? "Unpacking…"
-                                : $"{update.Fraction:P0}";
-                        }),
-                        _cts.Token).ConfigureAwait(true);
+                    var cudaProgress = new Progress<DownloadProgress>(update =>
+                    {
+                        row.Fraction = update.Fraction;
+                        row.Status = update.Fraction >= 1 ? "Unpacking…" : $"{update.Fraction:P0}";
+                    });
+
+                    var install = row.ForSpeech
+                        ? runtime.InstallSpeechAsync(flavour, cudaProgress, _cts.Token)
+                        : runtime.InstallAsync(flavour, cudaProgress, _cts.Token);
+
+                    await install.ConfigureAwait(true);
 
                     Complete(row);
                     continue;

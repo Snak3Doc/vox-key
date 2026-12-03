@@ -167,9 +167,16 @@ worse cleanup**. VoxKey ships the former, because 705 ms is already fast enough 
 it changes nothing a user would notice, while dropping a self-correction is visible in the
 pasted text every time.
 
-Switching is a configuration change, not a code change — point `LlmCleanupService` at a 2B
-GGUF and put the fp32 export in the ASR model folder. On a card with 8 GB or more, the 4B and
-fp32 ASR fit together and that is the configuration to use.
+Switching the LLM is a configuration change, not a code change — point `LlmCleanupService` at
+a 2B GGUF.
+
+Putting the fp32 export on the GPU is **no longer a manual step**: VoxKey now does it by
+itself on a card with at least **10 GB** of VRAM, downloading the fp32 export and sherpa-onnx's
+CUDA build on first run. 10 GB rather than the 8 GB first guessed at here, because the pair
+needs 6,076 MiB of weights before any compute buffer, and the table above shows what happens
+to llama.cpp when headroom runs out — 8 GB would leave about 2 GB, which is more than the
+1,115 MiB that worked but close enough to the 15 MiB that did not that it is not worth
+guessing on someone else's hardware. See decision 34.
 
 ### Would a higher quantisation of the 4B be better?
 

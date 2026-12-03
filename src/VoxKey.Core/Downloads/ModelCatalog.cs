@@ -41,6 +41,9 @@ public static class ModelCatalog
     private const string ParakeetRepo =
         "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/resolve/main";
 
+    private const string ParakeetGpuRepo =
+        "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2/resolve/main";
+
     private const string LlmRepo =
         "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main";
 
@@ -85,6 +88,29 @@ public static class ModelCatalog
         [
             new ModelFile(LlmFileName, $"{LlmRepo}/{LlmFileName}",
                 "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4", 2_740_937_888),
+        ]);
+
+    /// <summary>
+    /// The full-precision Parakeet export, used only when the GPU has room to run speech
+    /// there alongside the cleanup model. Measured at 33 ms against 205 ms for int8 on the
+    /// CPU, but its weights are a 2.3 GB external-data file and it takes 3,375 MiB of VRAM,
+    /// so it is downloaded only for cards that clear
+    /// <see cref="CudaCatalog.GpuSpeechVramThresholdMiB"/>.
+    /// </summary>
+    public static ModelDefinition ParakeetGpu { get; } = new(
+        "parakeet-tdt-0.6b-v2-fp32",
+        "Parakeet TDT 0.6B v2, full precision (GPU speech-to-text)",
+        [
+            new ModelFile("encoder.onnx", $"{ParakeetGpuRepo}/encoder.onnx",
+                "266d8e8177013abc20a65d5011a59a850e76bfaa876b33f8beb89ae73f81bb76", 41_838_346),
+            new ModelFile("encoder.weights", $"{ParakeetGpuRepo}/encoder.weights",
+                "90cd4bb6c9b60496d49be9bec3a844f4e9bf22c62a45ea93f391cc00f9a47cfe", 2_435_420_160),
+            new ModelFile("decoder.onnx", $"{ParakeetGpuRepo}/decoder.onnx",
+                "612105ff91f4854f981714e3a8dce1a9a3f99ee6aa96b9966dbbdac3cc09dd04", 28_883_664),
+            new ModelFile("joiner.onnx", $"{ParakeetGpuRepo}/joiner.onnx",
+                "fc1f63b222b7a7327c378ed272206dc9c74cf34e64a9b0b9fbed4160f20e3c6c", 6_907_577),
+            new ModelFile(TokensFileName, $"{ParakeetGpuRepo}/{TokensFileName}",
+                "ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d", 9_384),
         ]);
 
     public static IReadOnlyList<ModelDefinition> All { get; } = [Parakeet, Llm];

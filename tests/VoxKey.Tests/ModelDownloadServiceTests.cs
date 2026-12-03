@@ -285,4 +285,49 @@ public sealed class ModelDownloadServiceTests
         Assert.Contains(ModelCatalog.JoinerFileName, names);
         Assert.Contains(ModelCatalog.TokensFileName, names);
     }
+
+    [Fact]
+    public void TheFullPrecisionModelIsPinnedToo()
+    {
+        // It is not in ModelCatalog.All (only cards past the VRAM gate fetch it), so the
+        // check above does not cover it - and a bad pin here means a 2.4 GB wasted download.
+        Assert.True(ModelCatalog.ParakeetGpu.IsPinned);
+
+        foreach (var file in ModelCatalog.ParakeetGpu.Files)
+        {
+            Assert.True(file.Bytes > 0, $"{file.Name} has no size");
+            Assert.Equal(64, file.Sha256!.Length);
+            Assert.StartsWith("https://", file.Url);
+        }
+    }
+
+    [Fact]
+    public void TheFullPrecisionModelCarriesItsExternalWeights()
+    {
+        // encoder.onnx is only the graph; ONNX Runtime resolves encoder.weights beside it.
+        // Omitting the weights file would download a model that loads and then fails.
+        var names = ModelCatalog.ParakeetGpu.Files.Select(file => file.Name).ToArray();
+
+        Assert.Contains("encoder.onnx", names);
+        Assert.Contains("encoder.weights", names);
+        Assert.Contains(ModelCatalog.TokensFileName, names);
+        Assert.True(ModelCatalog.ParakeetGpu.TotalBytes > 2L * 1024 * 1024 * 1024);
+    }
+
+    [Fact]
+    public void TheFullPrecisionModelLivesInItsOwnFolder()
+    {
+        // Both exports put an encoder next to a tokens.txt; sharing a folder would leave
+        // ParakeetService picking whichever it found first.
+        Assert.NotEqual(ModelCatalog.Parakeet.FolderName, ModelCatalog.ParakeetGpu.FolderName);
+    }
+
+    [Fact]
+    public void TheInt8ModelIsAlwaysFetchedAsTheFallback()
+    {
+        // The GPU path can fail at load time on a machine that cleared every check, and the
+        // CPU model is what it falls back to - so it has to be on disk regardless.
+        Assert.Contains(ModelCatalog.Parakeet, ModelCatalog.All);
+        Assert.DoesNotContain(ModelCatalog.ParakeetGpu, ModelCatalog.All);
+    }
 }
