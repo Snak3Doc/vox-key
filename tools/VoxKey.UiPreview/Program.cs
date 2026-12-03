@@ -79,6 +79,12 @@ internal static class Program
                 cues, state, gpu, _ => { });
 
             Capture(new SettingsWindow(viewModel, theme), Path.Combine(outputDirectory, $"settings-{suffix}.png"));
+
+            // The window scrolls at its shipping height, so also capture it tall enough to
+            // show every section at once - otherwise a review only ever sees the top third.
+            var tall = new SettingsWindow(viewModel, theme) { Height = 1400 };
+            Capture(tall, Path.Combine(outputDirectory, $"settings-full-{suffix}.png"));
+
             viewModel.Dispose();
 
             Capture(

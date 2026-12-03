@@ -173,14 +173,27 @@ public static class CudaCatalog
     public const long GpuSpeechVramThresholdMiB = 10_240;
 
     /// <summary>
+    /// True when a GPU speech runtime exists for this card's architecture at all, whatever
+    /// its VRAM. Separate from <see cref="SupportsGpuSpeech(GpuInfo?)"/> because the VRAM
+    /// gate is a judgement call a user can override, while this is a hard capability.
+    /// </summary>
+    public static bool CanRunGpuSpeech(GpuInfo? gpu) =>
+        SelectFor(gpu) is { SpeechRuntime.Count: > 0 };
+
+    /// <summary>
     /// True when this card has room for the speech model on the GPU alongside the cleanup
     /// model, and a CUDA build exists for its architecture.
     /// </summary>
     public static bool SupportsGpuSpeech(GpuInfo? gpu) =>
-        gpu is not null
-        && gpu.TotalMemoryMiB >= GpuSpeechVramThresholdMiB
-        && SelectFor(gpu) is not null
-        && SelectFor(gpu)!.SpeechRuntime.Count > 0;
+        CanRunGpuSpeech(gpu) && gpu!.TotalMemoryMiB >= GpuSpeechVramThresholdMiB;
+
+    /// <summary>
+    /// Whether to put speech on the GPU, honouring a user override of the VRAM gate. The
+    /// override cannot conjure a runtime for an architecture that has none, so a Kepler card
+    /// stays on the CPU however the setting is left.
+    /// </summary>
+    public static bool ShouldUseGpuSpeech(GpuInfo? gpu, bool overrideVramGate) =>
+        overrideVramGate ? CanRunGpuSpeech(gpu) : SupportsGpuSpeech(gpu);
 
     /// <summary>
     /// The newest flavour the card can run, or null when it cannot run either and AI cleanup

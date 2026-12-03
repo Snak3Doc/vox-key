@@ -134,12 +134,29 @@ public sealed class AppHost : IAsyncDisposable
             NativeLibraryLoader.AddSearchDirectory(_cudaRuntime.DirectoryFor(_cudaFlavour), _log);
 
             // Speech goes on the GPU only when there is room for it alongside the cleanup
-            // model. Below the threshold the int8 model on the CPU is both faster and safer.
-            _gpuSpeech = CudaCatalog.SupportsGpuSpeech(_gpu.Info);
-            if (_gpuSpeech)
+            // model. Below the threshold the int8 model on the CPU is both faster and safer,
+            // unless the user has explicitly asked to try anyway.
+            var forced = _settings.ForceGpuSpeech && !CudaCatalog.SupportsGpuSpeech(_gpu.Info);
+            _gpuSpeech = CudaCatalog.ShouldUseGpuSpeech(_gpu.Info, _settings.ForceGpuSpeech);
+
+            if (_gpuSpeech && forced)
+            {
+                _log.Warn($"Speech-to-text is being forced onto the GPU by setting, on a card " +
+                          $"with {_gpu.Info!.TotalMemoryMiB} MiB of VRAM against the " +
+                          $"{CudaCatalog.GpuSpeechVramThresholdMiB} MiB this normally wants. If " +
+                          "AI cleanup becomes slow, this is the first thing to turn back off.");
+            }
+            else if (_gpuSpeech)
             {
                 _log.Info($"{_gpu.Info!.TotalMemoryMiB} MiB of VRAM: speech-to-text will use the GPU too.");
-                NativeLibraryLoader.AddSearchDirectory(_cudaRuntime.SpeechDirectoryFor(_cudaFlavour), _log);
+            }
+            else if (_settings.ForceGpuSpeech)
+            {
+                // Asked for, but the architecture has no speech runtime - say so rather than
+                // leaving a setting that looks on and does nothing.
+                _log.Warn("Speech-to-text cannot use the GPU on this card whatever the setting: " +
+                          $"there is no CUDA speech runtime for compute capability " +
+                          $"{_gpu.Info!.ComputeCapabilityText}.");
             }
             else
             {
@@ -147,6 +164,11 @@ public sealed class AppHost : IAsyncDisposable
                 _log.Info($"Speech-to-text stays on the CPU: {_gpu.Info!.TotalMemoryMiB} MiB of " +
                           $"VRAM is under the {CudaCatalog.GpuSpeechVramThresholdMiB} MiB needed " +
                           "to hold the full-precision model alongside the cleanup model.");
+            }
+
+            if (_gpuSpeech)
+            {
+                NativeLibraryLoader.AddSearchDirectory(_cudaRuntime.SpeechDirectoryFor(_cudaFlavour), _log);
             }
         }
 
@@ -488,12 +510,49 @@ public sealed class AppHost : IAsyncDisposable
 
         if (!window.Completed)
         {
+            // Cancelling a download the user only triggered by overriding the VRAM gate must
+            // not strand them: the override would ask again on every launch, and the app
+            // exits before Settings is reachable to turn it back off. Give the setting up
+            // instead and carry on with the CPU path, which needs nothing new.
+            if (CancelledOnlyTheOptionalGpuSpeechDownload(downloads, wantsLlm))
+            {
+                _log.Warn("The GPU speech download was cancelled, so the 'Run speech-to-text " +
+                          "on the GPU' setting has been turned back off. Speech will run on " +
+                          "the CPU; turn it on again in Settings to retry.");
+
+                _settings.ForceGpuSpeech = false;
+                _settingsService.Save(_settings);
+                _gpuSpeech = false;
+
+                _state.Parakeet = ModelStatus.NotInstalled;
+                return true;
+            }
+
             _log.Info("First-run download was cancelled; exiting.");
             return false;
         }
 
         _state.Parakeet = ModelStatus.NotInstalled;
         return true;
+    }
+
+    /// <summary>
+    /// True when everything VoxKey needs to run is already on disk and the only thing the
+    /// cancelled dialog was fetching was the optional GPU speech path.
+    /// </summary>
+    private bool CancelledOnlyTheOptionalGpuSpeechDownload(ModelDownloadService downloads, bool wantsLlm)
+    {
+        if (!_gpuSpeech || !_settings.ForceGpuSpeech)
+        {
+            return false;
+        }
+
+        if (downloads.MissingModels(includeLlm: wantsLlm).Any())
+        {
+            return false;
+        }
+
+        return _cudaFlavour is null || !wantsLlm || _cudaRuntime!.IsInstalled(_cudaFlavour);
     }
 
     private void LoadModels()

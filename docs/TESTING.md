@@ -6,7 +6,7 @@
 dotnet test --solution VoxKey.slnx
 ```
 
-305 tests, all in `tests/VoxKey.Tests`. They cover the parts the spec's §12 called out as
+312 tests, all in `tests/VoxKey.Tests`. They cover the parts the spec's §12 called out as
 the testing focus, plus the pieces that turned out to be easy to get wrong:
 
 | Area | What is covered |
@@ -22,7 +22,7 @@ the testing focus, plus the pieces that turned out to be easy to get wrong:
 | Level meter | The dBFS mapping at its boundaries, window length, fast attack and the 150 ms release |
 | Single instance | Acquire/refuse/release, and the named-pipe "open Settings" round trip |
 | CUDA backend choice | Which backend each architecture gets (Turing+ → CUDA 13, Maxwell to Volta → CUDA 12, Kepler and older → none), that every package and library name is pinned, and that CUDA 12 carries the CUDA runtime while CUDA 13 does not |
-| GPU speech-to-text | The 10 GB VRAM gate at its boundaries, a Pascal card with room still qualifying, that a card with no CUDA backend never qualifies whatever its VRAM, that the speech runtime and cleanup backend install into separate folders and neither satisfies the other, a partial cuDNN counting as not installed, and the fp32 model's pins and external weights file |
+| GPU speech-to-text | The 10 GB VRAM gate at its boundaries, the Settings override turning it on below the gate and changing nothing above it, that the override cannot conjure a runtime for an architecture that has none, a Pascal card with room still qualifying, that a card with no CUDA backend never qualifies whatever its VRAM, that the speech runtime and cleanup backend install into separate folders and neither satisfies the other, a partial cuDNN counting as not installed, and the fp32 model's pins and external weights file |
 
 ## Hardware smoke tests
 

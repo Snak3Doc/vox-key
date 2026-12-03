@@ -41,6 +41,14 @@ public sealed class AppSettings
 
     public bool SoundCuesEnabled { get; set; } = true;
 
+    /// <summary>
+    /// Ignores the VRAM gate and puts speech-to-text on the GPU on a card that would
+    /// otherwise be judged too small (see <c>CudaCatalog.GpuSpeechVramThresholdMiB</c>).
+    /// Off by default, read only at startup, and ignored entirely by a card whose
+    /// architecture has no CUDA speech runtime.
+    /// </summary>
+    public bool ForceGpuSpeech { get; set; }
+
     [JsonIgnore]
     public TimeSpan HandsFreeMax => TimeSpan.FromSeconds(HandsFreeMaxSeconds);
 
@@ -58,6 +66,7 @@ public sealed class AppSettings
         Theme = Theme,
         StartWithWindows = StartWithWindows,
         SoundCuesEnabled = SoundCuesEnabled,
+        ForceGpuSpeech = ForceGpuSpeech,
     };
 
     /// <summary>

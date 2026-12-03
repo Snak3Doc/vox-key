@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Input;
 using VoxKey.App.Services;
 using VoxKey.Core.Audio;
+using VoxKey.Core.Downloads;
 using VoxKey.Core.Gpu;
 using VoxKey.Core.Logging;
 using VoxKey.Core.Models;
@@ -233,6 +234,66 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
                 _ when !_settings.LlmCleanupEnabled => "Turn this on to load the cleanup model (about 2.6 GB of VRAM).",
                 _ => "The cleanup model is not installed yet.",
             };
+        }
+    }
+
+    // ---------------- Speech-to-text ----------------
+
+    /// <summary>
+    /// Whether the GPU speech path is even possible on this card. False for an architecture
+    /// with no CUDA speech runtime, where the setting could only mislead.
+    /// </summary>
+    public bool GpuSpeechPossible => CudaCatalog.CanRunGpuSpeech(_gpu.Info);
+
+    /// <summary>True when the card clears the VRAM gate on its own, so there is nothing to override.</summary>
+    public bool GpuSpeechAutomatic => CudaCatalog.SupportsGpuSpeech(_gpu.Info);
+
+    /// <summary>The override is only offered to a card that could run it but was judged too small.</summary>
+    public bool ForceGpuSpeechEnabled => GpuSpeechPossible && !GpuSpeechAutomatic;
+
+    public bool ForceGpuSpeech
+    {
+        get => GpuSpeechAutomatic || (_settings.ForceGpuSpeech && GpuSpeechPossible);
+        set
+        {
+            if (!ForceGpuSpeechEnabled || _settings.ForceGpuSpeech == value)
+            {
+                return;
+            }
+
+            _settings.ForceGpuSpeech = value;
+            Persist();
+            Raise();
+            Raise(nameof(GpuSpeechHelperText));
+        }
+    }
+
+    public string GpuSpeechHelperText
+    {
+        get
+        {
+            if (!GpuSpeechPossible)
+            {
+                return _gpu.Info is null
+                    ? "Needs an NVIDIA GPU."
+                    : $"No CUDA speech runtime exists for this card (compute capability " +
+                      $"{_gpu.Info.ComputeCapabilityText}), so speech-to-text runs on the CPU.";
+            }
+
+            var threshold = $"{CudaCatalog.GpuSpeechVramThresholdMiB / 1024.0:0.#} GB";
+
+            if (GpuSpeechAutomatic)
+            {
+                return $"On automatically: this card's {_gpu.Info!.VramText} of VRAM has room for " +
+                       "the full-precision model alongside the cleanup model.";
+            }
+
+            return _settings.ForceGpuSpeech
+                ? "On at your own risk — restart VoxKey to apply. The first run after that " +
+                  "downloads about 3.6 GB. If AI cleanup becomes slow, turn this back off."
+                : $"Off: this card's {_gpu.Info!.VramText} is under the {threshold} this normally " +
+                  "wants. Turning it on makes speech about 6x faster, but on a card with no " +
+                  "headroom AI cleanup was measured going from 0.5 s to 4.9 s.";
         }
     }
 

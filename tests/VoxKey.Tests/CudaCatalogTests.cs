@@ -184,4 +184,47 @@ public sealed class CudaCatalogTests
             Assert.DoesNotContain(flavour.SpeechRuntime, package => flavour.AllPackages.Contains(package));
         }
     }
+
+    [Theory]
+    [InlineData(6_144)]  // RTX 3060 Laptop
+    [InlineData(8_192)]  // the case the override exists for
+    public void TheVramGateCanBeOverridden(long vramMiB)
+    {
+        var card = Card("card", 8, 6, vramMiB);
+
+        Assert.False(CudaCatalog.ShouldUseGpuSpeech(card, overrideVramGate: false));
+        Assert.True(CudaCatalog.ShouldUseGpuSpeech(card, overrideVramGate: true));
+    }
+
+    [Fact]
+    public void OverridingTheGateChangesNothingForACardAlreadyPastIt()
+    {
+        var card = Card("RTX 4090", 8, 9, 24_576);
+
+        Assert.True(CudaCatalog.ShouldUseGpuSpeech(card, overrideVramGate: false));
+        Assert.True(CudaCatalog.ShouldUseGpuSpeech(card, overrideVramGate: true));
+    }
+
+    [Theory]
+    [InlineData(3, 5)]  // Kepler - no CUDA backend at all
+    [InlineData(0, 0)]  // unknown architecture
+    public void TheOverrideCannotConjureARuntimeThatDoesNotExist(int major, int minor)
+    {
+        // The VRAM gate is a judgement call; having a build for the architecture is not.
+        var card = Card("card", major, minor, 24_576);
+
+        Assert.False(CudaCatalog.CanRunGpuSpeech(card));
+        Assert.False(CudaCatalog.ShouldUseGpuSpeech(card, overrideVramGate: true));
+        Assert.False(CudaCatalog.ShouldUseGpuSpeech(null, overrideVramGate: true));
+    }
+
+    [Fact]
+    public void CapabilityAndHeadroomAreSeparateQuestions()
+    {
+        var small = Card("RTX 3060", 8, 6, 6_144);
+
+        // Can run it, judged not to - which is exactly what the override addresses.
+        Assert.True(CudaCatalog.CanRunGpuSpeech(small));
+        Assert.False(CudaCatalog.SupportsGpuSpeech(small));
+    }
 }

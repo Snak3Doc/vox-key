@@ -27,6 +27,9 @@ public sealed class SettingsServiceTests
         Assert.Equal(AppTheme.FollowWindows, settings.Theme);
         Assert.True(settings.StartWithWindows);
         Assert.True(settings.SoundCuesEnabled);
+
+        // Off by default: the VRAM gate decides unless someone deliberately overrides it.
+        Assert.False(settings.ForceGpuSpeech);
         Assert.Empty(settings.CustomVocabulary);
     }
 
@@ -48,6 +51,7 @@ public sealed class SettingsServiceTests
             Theme = AppTheme.Dark,
             StartWithWindows = false,
             SoundCuesEnabled = false,
+            ForceGpuSpeech = true,
         };
         written.Hotkey.HoldThresholdMs = 300;
 
@@ -63,6 +67,7 @@ public sealed class SettingsServiceTests
         Assert.Equal(AppTheme.Dark, read.Theme);
         Assert.False(read.StartWithWindows);
         Assert.False(read.SoundCuesEnabled);
+        Assert.True(read.ForceGpuSpeech);
         Assert.Equal(300, read.Hotkey.HoldThresholdMs);
     }
 
@@ -199,4 +204,15 @@ public sealed class VocabularyNormalisationTests
 
     [Fact]
     public void HandlesNull() => Assert.Empty(AppSettings.NormaliseVocabulary(null));
+
+    [Fact]
+    public void Clone_CarriesTheGpuSpeechOverride()
+    {
+        // Settings are cloned before the Settings window edits them, so a field missed here
+        // silently reverts the moment the user opens that window.
+        var original = new AppSettings { ForceGpuSpeech = true };
+
+        Assert.True(original.Clone().ForceGpuSpeech);
+        Assert.False(new AppSettings().Clone().ForceGpuSpeech);
+    }
 }

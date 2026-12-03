@@ -508,7 +508,29 @@ one-frame decode, and checks that VRAM actually grew by more than 512 MiB — if
 load is treated as failed and `AppHost` falls back to the int8 model on the CPU, which is why
 that model is downloaded on every machine regardless.
 
+**The gate can be overridden.** 10 GB is a guess with a margin on it, and the card it is most
+likely wrong about is the 8 GB one, where the pair fits on paper and nobody here can test it.
+Rather than pick a number and make everyone else live with it, Settings has a **Run
+speech-to-text on the GPU** toggle, off by default, that ignores the VRAM gate.
+
+It is deliberately not a free-for-all. The toggle is disabled on a card that clears the gate
+anyway (nothing to override) and on an architecture with no CUDA speech runtime, where turning
+it on could only mislead — `CudaCatalog.CanRunGpuSpeech` is a hard capability check that the
+override does not get to skip, so a Kepler card stays on the CPU however the setting is left.
+It takes effect at startup rather than instantly, because switching may mean a 3.6 GB
+download, and the log says plainly when the GPU path was forced rather than chosen, so a
+"why did cleanup get slow" report has the answer in it.
+
+One trap had to be closed. Cancelling a first-run download normally exits VoxKey, which is
+right when the download is the speech model it cannot work without. For a download the user
+triggered only by flipping this toggle, it would have been a trap: the app exits before the
+tray or Settings exist, so the next launch asks again, and there is no way back to the
+checkbox to undo it. When everything VoxKey actually needs is already on disk and the only
+thing cancelled was the optional GPU speech path, it turns the setting back off, says so in
+the log, and starts normally on the CPU.
+
 **Untested on real hardware.** Nobody on this project has a 10 GB card. The fp32-on-GPU and
 VRAM numbers are measured, but the cuDNN download, the Pascal path and the whole gate above
 10 GB are unverified — a 1080 Ti is the intended first test. The fallback exists for exactly
-this reason.
+this reason, and the override is there so the threshold being wrong costs a checkbox rather
+than a release.
