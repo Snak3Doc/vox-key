@@ -1,5 +1,8 @@
 # VoxKey
 
+**[Download the installer](https://github.com/Snak3Doc/vox-key/releases/latest)** — Windows,
+NVIDIA GPU required, no admin rights needed.
+
 A Windows-only, system-tray dictation app that runs entirely on your own NVIDIA GPU.
 Hold **Right Ctrl**, speak, let go — the text is transcribed, tidied and pasted into
 whatever has focus. Nothing leaves the machine.
