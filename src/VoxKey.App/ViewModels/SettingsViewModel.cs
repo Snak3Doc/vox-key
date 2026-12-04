@@ -192,6 +192,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             Raise();
             Raise(nameof(CleanupHelperText));
             Raise(nameof(StatusFooter));
+            Raise(nameof(GpuSpeechHelperText));
             _onLlmToggled(value);
         }
     }
@@ -287,7 +288,9 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     {
         get
         {
-            if (!GpuSpeechPossible)
+            var outlook = CudaCatalog.OutlookFor(_gpu.Info, LlmCleanupEnabled);
+
+            if (outlook == GpuSpeechOutlook.NotPossible)
             {
                 return _gpu.Info is null
                     ? "Needs an NVIDIA GPU."
@@ -295,22 +298,45 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
                       $"{_gpu.Info.ComputeCapabilityText}), so speech-to-text runs on the CPU.";
             }
 
-            var threshold = $"{CudaCatalog.GpuSpeechVramThresholdMiB / 1024.0:0.#} GB";
-
-            if (GpuSpeechAutomatic)
+            if (outlook == GpuSpeechOutlook.Automatic)
             {
                 return $"On automatically: this card's {_gpu.Info!.VramText} of VRAM has room for " +
                        "the full-precision model alongside the cleanup model.";
             }
 
-            return _settings.ForceGpuSpeech
-                ? $"On at your own risk — restart VoxKey to apply. The first run after that " +
-                  $"downloads about {GpuSpeechDownloadText}. If AI cleanup becomes slow, turn " +
-                  "this back off."
-                : $"Off: this card's {_gpu.Info!.VramText} is under the {threshold} VoxKey " +
-                  "switches this on by itself at — a cautious margin, not a hard requirement. " +
-                  "Turning it on makes speech about 6x faster, but on a card with no headroom " +
-                  "AI cleanup was measured going from 0.5 s to 4.9 s.";
+            if (_settings.ForceGpuSpeech)
+            {
+                return "On at your own risk — restart VoxKey to apply. The first run after that " +
+                       $"downloads about {GpuSpeechDownloadText}. If AI cleanup becomes slow, " +
+                       "turn this back off.";
+            }
+
+            var headroom = CudaCatalog.ProjectedHeadroomMiB(_gpu.Info, LlmCleanupEnabled);
+            var vram = _gpu.Info!.VramText;
+
+            // Same card, same gate, very different advice - which is the point. A 6 GB card
+            // was measured failing badly here; an 8 GB card has more room than the one
+            // configuration measured working.
+            return outlook switch
+            {
+                GpuSpeechOutlook.Discouraged =>
+                    $"Not recommended on this card. With {vram} there would be about " +
+                    $"{headroom:N0} MB spare once both models are loaded, and AI cleanup was " +
+                    "measured going from 0.5 s to 4.9 s with that little room.",
+
+                GpuSpeechOutlook.Uncertain =>
+                    $"Might work. {vram} leaves roughly {headroom:N0} MB spare once both models " +
+                    "are loaded — close to the one configuration measured running fine, so it " +
+                    $"is worth a try, but watch whether AI cleanup slows down. Downloads about " +
+                    $"{GpuSpeechDownloadText}.",
+
+                _ =>
+                    $"Worth trying. {vram} leaves roughly {headroom:N0} MB spare once both " +
+                    "models are loaded — more than any setup measured here that ran well. " +
+                    "VoxKey does not switch this on by itself below 10 GB only because no card " +
+                    $"that size has been tested. Speech becomes about 6x faster. Downloads " +
+                    $"about {GpuSpeechDownloadText}.",
+            };
         }
     }
 

@@ -524,6 +524,17 @@ likely wrong about is the 8 GB one, where the pair fits on paper and nobody here
 Rather than pick a number and make everyone else live with it, Settings has a **Run
 speech-to-text on the GPU** toggle, off by default, that ignores the VRAM gate.
 
+**One gate, but not one message.** The first version of this told every card under the gate
+the same thing, which served none of them: a 6 GB card was measured failing badly here, while
+an 8 GB card has more projected headroom than the one configuration measured running well.
+Both are "under 10 GB". `CudaCatalog.OutlookFor` splits them on projected headroom —
+discouraged under 500 MiB, uncertain to 1,500, promising above — and Settings and
+`VoxKey.Spike gpuspeech` both read from it, so the advice cannot drift between them. A 6 GB
+card is now told not to; an 8 GB card is told it has room and what it would cost. The gate
+itself does not move: "promising" is advice, not a decision, and the card still waits to be
+asked. The outlook also accounts for AI cleanup being switched off, which frees the 2,701 MiB
+it would have held and turns the same 6 GB card from "don't" into "fine".
+
 It is deliberately not a free-for-all. The toggle is disabled on a card that clears the gate
 anyway (nothing to override) and on an architecture with no CUDA speech runtime, where turning
 it on could only mislead — `CudaCatalog.CanRunGpuSpeech` is a hard capability check that the

@@ -564,10 +564,6 @@ static async Task<int> CudaRuntimeAsync()
 /// </summary>
 static async Task<int> GpuSpeechAsync(bool install)
 {
-    // Measured on an RTX 3060 Laptop (docs/MODELS.md); used only for the projection below.
-    const long Fp32SpeechVramMiB = 3_375;
-    const long CleanupVramMiB = 2_701;
-
     var log = new ConsoleLog();
     var gpuService = new GpuService(log);
     var gpu = gpuService.Detect();
@@ -631,29 +627,31 @@ static async Task<int> GpuSpeechAsync(bool install)
     // ---- What the VRAM arithmetic says ----
 
     var wantsLlm = gpu.SupportsLlmCleanup && settings.LlmCleanupEnabled;
-    var predicted = Fp32SpeechVramMiB + (wantsLlm ? CleanupVramMiB : 0);
-    var headroom = gpu.Info.TotalMemoryMiB - predicted;
+    var predicted = CudaCatalog.Fp32SpeechVramMiB + (wantsLlm ? CudaCatalog.CleanupVramMiB : 0);
+    var headroom = CudaCatalog.ProjectedHeadroomMiB(gpu.Info, wantsLlm);
+    var outlook = CudaCatalog.OutlookFor(gpu.Info, wantsLlm);
 
     Console.WriteLine();
     Console.WriteLine("Projected VRAM (from this project's measurements, not from your card):");
-    Console.WriteLine($"  {Fp32SpeechVramMiB,8:N0} MiB  full-precision speech model");
+    Console.WriteLine($"  {CudaCatalog.Fp32SpeechVramMiB,8:N0} MiB  full-precision speech model");
     if (wantsLlm)
     {
-        Console.WriteLine($"  {CleanupVramMiB,8:N0} MiB  AI cleanup model");
+        Console.WriteLine($"  {CudaCatalog.CleanupVramMiB,8:N0} MiB  AI cleanup model");
     }
     Console.WriteLine($"  {predicted,8:N0} MiB  of {gpu.Info.TotalMemoryMiB:N0} MiB, leaving {headroom:N0} MiB");
     Console.WriteLine();
-    Console.WriteLine(headroom switch
+    Console.WriteLine(outlook switch
     {
-        < 500 => "  VERDICT: do not. A card with 15 MiB spare was measured taking 4.9 s per\n" +
+        GpuSpeechOutlook.Automatic => "  VERDICT: already on - this card clears the gate by itself.",
+        GpuSpeechOutlook.Discouraged => "  VERDICT: do not. A card with 15 MiB spare was measured taking 4.9 s per\n" +
                  "           cleanup instead of 0.5 s. Leave speech on the CPU.",
-        < 1_500 => "  VERDICT: risky. The one configuration measured near this much headroom\n" +
+        GpuSpeechOutlook.Uncertain => "  VERDICT: risky. The one configuration measured near this much headroom\n" +
                    "           (1,115 MiB) was fine, but that is a single data point.",
         _ => "  VERDICT: should be comfortable - more headroom than any configuration\n" +
              "           measured here that worked.",
     });
 
-    if (!automatic && headroom >= 1_500)
+    if (outlook == GpuSpeechOutlook.Promising)
     {
         // An 8 GB card lands here, and the mismatch is the honest state of things: the gate
         // carries a margin for what happens during a decode, which nobody measured until

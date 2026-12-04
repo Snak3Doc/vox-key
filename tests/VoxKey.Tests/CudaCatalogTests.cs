@@ -244,4 +244,69 @@ public sealed class CudaCatalogTests
         Assert.InRange(thirteen / (1024.0 * 1024 * 1024), 3.0, 3.4);
         Assert.InRange(twelve / (1024.0 * 1024 * 1024), 3.4, 3.9);
     }
+
+    // ---------------- How promising it looks per card ----------------
+
+    [Theory]
+    // A 6 GB card: measured at 4.9 s cleanup. Telling this one "a cautious margin" was wrong.
+    [InlineData(6_144, GpuSpeechOutlook.Discouraged)]
+    [InlineData(7_168, GpuSpeechOutlook.Uncertain)]
+    // An 8 GB card - the case this split exists for. More room than anything measured working.
+    [InlineData(8_192, GpuSpeechOutlook.Promising)]
+    [InlineData(10_240, GpuSpeechOutlook.Automatic)]
+    [InlineData(24_576, GpuSpeechOutlook.Automatic)]
+    public void EachCardSizeGetsItsOwnAnswer(long vramMiB, GpuSpeechOutlook expected)
+    {
+        Assert.Equal(expected, CudaCatalog.OutlookFor(Card("card", 8, 6, vramMiB), includeCleanup: true));
+    }
+
+    [Fact]
+    public void AnArchitectureWithNoRuntimeIsNeverPromising()
+    {
+        // However much VRAM it has - the outlook must not talk a Kepler owner into a setting
+        // that cannot do anything for them.
+        Assert.Equal(GpuSpeechOutlook.NotPossible,
+            CudaCatalog.OutlookFor(Card("GTX 780", 3, 5, 24_576), includeCleanup: true));
+        Assert.Equal(GpuSpeechOutlook.NotPossible,
+            CudaCatalog.OutlookFor(null, includeCleanup: true));
+    }
+
+    [Fact]
+    public void TurningAiCleanupOffFreesTheRoomItWouldHaveTaken()
+    {
+        // With no cleanup model resident there is nothing for speech to contend with, so the
+        // same 6 GB card goes from "don't" to "fine".
+        var card = Card("RTX 3060", 8, 6, 6_144);
+
+        Assert.Equal(GpuSpeechOutlook.Discouraged, CudaCatalog.OutlookFor(card, includeCleanup: true));
+        Assert.Equal(GpuSpeechOutlook.Promising, CudaCatalog.OutlookFor(card, includeCleanup: false));
+    }
+
+    [Fact]
+    public void TheProjectionIsTheMeasuredFootprintsSubtracted()
+    {
+        var card = Card("card", 8, 6, 8_192);
+
+        Assert.Equal(
+            8_192 - CudaCatalog.Fp32SpeechVramMiB - CudaCatalog.CleanupVramMiB,
+            CudaCatalog.ProjectedHeadroomMiB(card, includeCleanup: true));
+
+        // The 6 GB card this was built on: 68 MiB, which matches the 15 MiB actually
+        // measured closely enough to trust the arithmetic on other cards.
+        Assert.InRange(
+            CudaCatalog.ProjectedHeadroomMiB(Card("card", 8, 6, 6_144), includeCleanup: true),
+            0, 200);
+    }
+
+    [Fact]
+    public void ACardUnderTheGateIsStillNotSwitchedOnByItself()
+    {
+        // "Promising" is advice, not a decision - an 8 GB card must still wait to be asked.
+        var card = Card("RTX 3070", 8, 6, 8_192);
+
+        Assert.Equal(GpuSpeechOutlook.Promising, CudaCatalog.OutlookFor(card, includeCleanup: true));
+        Assert.False(CudaCatalog.SupportsGpuSpeech(card));
+        Assert.False(CudaCatalog.ShouldUseGpuSpeech(card, overrideVramGate: false));
+        Assert.True(CudaCatalog.ShouldUseGpuSpeech(card, overrideVramGate: true));
+    }
 }

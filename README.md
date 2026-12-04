@@ -21,7 +21,8 @@ See [resources/SPEC.md](resources/SPEC.md) for the full specification this imple
   sherpa-onnx's CUDA build on first run — 3.2 GB extra on a CUDA 13 card, 3.6 GB on CUDA 12,
   so cards below the threshold are not asked to download it. 10 GB is a conservative margin
   rather than a measured requirement — an 8 GB card very likely works — so Settings has a
-  **Run speech-to-text on the GPU** toggle that overrides it, and
+  **Run speech-to-text on the GPU** toggle that overrides it. Settings says something
+  different to each card — an 8 GB card is told it has room, a 6 GB one is told not to — and
   `VoxKey.Spike gpuspeech --install` measures the question properly on a given card. See
   [docs/DECISIONS.md](docs/DECISIONS.md) entry 34
 - [.NET 10 SDK](https://dotnet.microsoft.com/download) to build
@@ -68,7 +69,7 @@ It is unsigned, so the first person to run it sees SmartScreen's "More info → 
 |---|---|
 | `src/VoxKey.Core` | Everything testable without a UI: settings, the hotkey state machine, audio capture, cleanup rules, the LLM safety net, the job pipeline, model downloads, GPU detection |
 | `src/VoxKey.App` | WPF: tray icon, overlay pill, Settings, dialogs, the keyboard hook, paste mechanics, theming |
-| `tests/VoxKey.Tests` | xUnit v3 — 313 tests covering the state machine, cleanup rules, safety net, settings, downloads, CUDA backend selection, audio gating and chunking, and the pipeline |
+| `tests/VoxKey.Tests` | xUnit v3 — 322 tests covering the state machine, cleanup rules, safety net, settings, downloads, CUDA backend selection, audio gating and chunking, and the pipeline |
 | `tools/VoxKey.GpuCheck` | Tiny NVML probe the installer runs before copying any files |
 | `tools/VoxKey.Spike` | Developer smoke tests: list microphones, record a clip, query the GPU, re-pin model checksums, dry-run the GPU speech path (`gpuspeech`), and run the whole model pipeline headlessly |
 | `tools/VoxKey.UiPreview` | Renders every window to PNG in both themes (Settings twice: at its shipping height and tall enough to show every section), checks the clipboard round-trip, and probes what the paste step makes of the focused window |

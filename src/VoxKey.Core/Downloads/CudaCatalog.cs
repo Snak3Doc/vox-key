@@ -195,6 +195,54 @@ public static class CudaCatalog
     public static bool ShouldUseGpuSpeech(GpuInfo? gpu, bool overrideVramGate) =>
         overrideVramGate ? CanRunGpuSpeech(gpu) : SupportsGpuSpeech(gpu);
 
+    /// <summary>VRAM the full-precision speech model took at load, measured (docs/MODELS.md).</summary>
+    public const long Fp32SpeechVramMiB = 3_375;
+
+    /// <summary>VRAM the Qwen3.5 4B Q4_K_M cleanup model took at load, measured.</summary>
+    public const long CleanupVramMiB = 2_701;
+
+    /// <summary>
+    /// What is left on the card once both models are resident, from this project's measured
+    /// load footprints. An estimate, and an optimistic one: every figure behind it was taken
+    /// at load, and ONNX Runtime's allocator grows during a decode.
+    /// </summary>
+    public static long ProjectedHeadroomMiB(GpuInfo? gpu, bool includeCleanup) =>
+        gpu is null
+            ? 0
+            : gpu.TotalMemoryMiB - Fp32SpeechVramMiB - (includeCleanup ? CleanupVramMiB : 0);
+
+    /// <summary>
+    /// How promising GPU speech looks on this card. The 10 GB gate is one number for a
+    /// judgement with more shape than that: a 6 GB card was measured failing badly, while an
+    /// 8 GB card has more room than the one configuration measured working. Both sit under
+    /// the gate, and telling them the same thing serves neither.
+    /// </summary>
+    public static GpuSpeechOutlook OutlookFor(GpuInfo? gpu, bool includeCleanup)
+    {
+        if (!CanRunGpuSpeech(gpu))
+        {
+            return GpuSpeechOutlook.NotPossible;
+        }
+
+        if (SupportsGpuSpeech(gpu))
+        {
+            return GpuSpeechOutlook.Automatic;
+        }
+
+        return ProjectedHeadroomMiB(gpu, includeCleanup) switch
+        {
+            // Measured: 15 MiB spare took cleanup from 0.5 s to 4.9 s.
+            < 500 => GpuSpeechOutlook.Discouraged,
+
+            // The one configuration measured near here (1,115 MiB spare) was fine, but one
+            // data point is not a finding.
+            < 1_500 => GpuSpeechOutlook.Uncertain,
+
+            // More room than anything measured working. An 8 GB card lands here.
+            _ => GpuSpeechOutlook.Promising,
+        };
+    }
+
     /// <summary>
     /// The newest flavour the card can run, or null when it cannot run either and AI cleanup
     /// must stay on the CPU.
