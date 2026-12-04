@@ -4,6 +4,7 @@ using VoxKey.Core.Audio;
 using VoxKey.Core.Cleanup;
 using VoxKey.Core.Downloads;
 using VoxKey.Core.Gpu;
+using VoxKey.Core.Hotkeys;
 using VoxKey.Core.Logging;
 using VoxKey.Core.Models;
 using VoxKey.Core.Settings;
@@ -18,6 +19,7 @@ using VoxKey.Core.Settings;
 //   dotnet run --project tools/VoxKey.Spike -- models [parakeet|llm|all]
 //   dotnet run --project tools/VoxKey.Spike -- cudaruntime
 //   dotnet run --project tools/VoxKey.Spike -- gpuspeech [--install]
+//   dotnet run --project tools/VoxKey.Spike -- handsfree [seconds] [--no-pauses] [--transcribe]
 //   dotnet run --project tools/VoxKey.Spike -- pipeline [seconds] [asrModelDir] [llmModelPath]
 //   dotnet run --project tools/VoxKey.Spike -- transcribe <file.wav> [asrModelDir] [llmModelPath]
 //   dotnet run --project tools/VoxKey.Spike -- cleanupset <cases.txt> [llmModelPath]
@@ -62,6 +64,12 @@ switch (command)
     case "gpuspeech":
         return await GpuSpeechAsync(args.Contains("--install"));
 
+    case "handsfree":
+        return HandsFree(
+            args.Length > 1 && double.TryParse(args[1], out var hf) ? hf : 300.0,
+            withPauses: !args.Contains("--no-pauses"),
+            transcribe: args.Contains("--transcribe"));
+
     case "models":
         return await ModelsAsync(args.Length > 1 ? args[1] : "all");
 
@@ -73,7 +81,7 @@ switch (command)
         return 0;
 
     default:
-        Console.WriteLine("Usage: VoxKey.Spike <gpu|devices|record [seconds]|catalog <url>...|models [which]|cudaruntime|gpuspeech [--install]|pipeline [seconds]|transcribe <file.wav>|cleanupset <cases.txt>|asrbench>");
+        Console.WriteLine("Usage: VoxKey.Spike <gpu|devices|record [seconds]|catalog <url>...|models [which]|cudaruntime|gpuspeech [--install]|handsfree [seconds] [--no-pauses] [--transcribe]|pipeline [seconds]|transcribe <file.wav>|cleanupset <cases.txt>|asrbench>");
         return 1;
 }
 
@@ -913,6 +921,254 @@ static async Task<int> GpuSpeechAsync(bool install)
     Console.WriteLine("The speech model runs on the GPU here. Turn on 'Run speech-to-text on the " +
                       "GPU' in Settings and restart VoxKey to use it.");
     return 0;
+}
+
+/// <summary>
+/// Drives the five-minute hands-free cap headlessly (spec §10 step 26, the one manual check
+/// that needed a person to talk for five minutes). Three things are exercised: the state
+/// machine actually auto-stopping at the cap, the chunker splitting a long recording only at
+/// genuine pauses, and Parakeet's real cost over the resulting pieces.
+///
+/// The audio is synthetic — bursts above the speech threshold separated by pauses — so the
+/// transcript is meaningless, but the chunk boundaries and the timings are not: those depend
+/// on levels and lengths, which are reproduced faithfully.
+/// </summary>
+static int HandsFree(double seconds, bool withPauses, bool transcribe)
+{
+    var log = new ConsoleLog();
+    var rate = AudioCaptureService.TargetSampleRate;
+
+    // ---- 1. Does the cap actually fire? ----
+
+    var settings = new AppSettings();
+    var max = withPauses ? settings.HandsFreeMax : TimeSpan.FromSeconds(seconds);
+    var machine = new HotkeyStateMachine(settings.Hotkey, max);
+    var tick = TimeSpan.FromMilliseconds(25);
+
+    // Double-tap to start hands-free, the way the app does.
+    var at = TimeSpan.Zero;
+    machine.Handle(HotkeyInput.Down(at));
+    machine.Handle(HotkeyInput.Up(at += TimeSpan.FromMilliseconds(80)));
+    machine.Handle(HotkeyInput.Down(at += TimeSpan.FromMilliseconds(120)));
+    machine.Handle(HotkeyInput.Up(at += TimeSpan.FromMilliseconds(80)));
+
+    if (machine.State != RecorderState.HandsFree)
+    {
+        Console.Error.WriteLine($"FAILED: double-tap left the machine in {machine.State}, not HandsFree.");
+        return 1;
+    }
+
+    var startedAt = at;
+    TimeSpan? stoppedAt = null;
+    var command = HotkeyCommand.None;
+
+    // Tick at the app's real 25 ms cadence, a little past the cap.
+    var limit = startedAt + max + TimeSpan.FromSeconds(2);
+    while (at < limit)
+    {
+        at += tick;
+        var response = machine.Handle(HotkeyInput.Tick(at));
+
+        if (response.Command != HotkeyCommand.None)
+        {
+            stoppedAt = at;
+            command = response.Command;
+            break;
+        }
+    }
+
+    if (stoppedAt is null)
+    {
+        Console.Error.WriteLine($"FAILED: no auto-stop within {max.TotalSeconds + 2:N0}s of starting.");
+        return 1;
+    }
+
+    var elapsed = stoppedAt.Value - startedAt;
+    var overshoot = elapsed - max;
+
+    Console.WriteLine($"Hands-free cap: {command} after {elapsed.TotalSeconds:N2}s " +
+                      $"(cap {max.TotalSeconds:N0}s, overshoot {overshoot.TotalMilliseconds:N0} ms), " +
+                      $"machine now {machine.State}");
+
+    if (command != HotkeyCommand.StopAndSubmit)
+    {
+        Console.Error.WriteLine($"FAILED: the cap should submit the recording, not {command}.");
+        return 1;
+    }
+
+    if (overshoot > tick)
+    {
+        Console.Error.WriteLine($"FAILED: stopped more than one tick late.");
+        return 1;
+    }
+
+    // ---- 2. Synthetic audio of the same length ----
+
+    var samples = SpeechShapedAudio(seconds, rate, withPauses);
+    Console.WriteLine();
+    Console.WriteLine($"Audio: {samples.Length / (double)rate:N1}s, " +
+                      $"{(withPauses ? "with pauses between phrases" : "NO pauses at all")}");
+
+    // ---- 3. Does the chunker cut only at pauses? ----
+
+    var ranges = AudioChunker.Split(samples, rate);
+    Console.WriteLine($"Chunker: {ranges.Count} piece(s)");
+
+    var threshold = Math.Pow(10.0, SpeechDetector.SpeechThresholdDb / 20.0);
+    var badCuts = 0;
+
+    for (var i = 0; i < ranges.Count; i++)
+    {
+        var (offset, length) = ranges[i].GetOffsetAndLength(samples.Length);
+        var note = string.Empty;
+
+        // Every cut but the last must land in silence. A cut through speech is the failure
+        // the pause-only rewrite exists to prevent (decision 28).
+        if (i < ranges.Count - 1)
+        {
+            var cut = offset + length;
+            var rms = Rms(samples, cut - (rate / 20), rate / 10);   // 100 ms around the cut
+            if (rms >= threshold)
+            {
+                badCuts++;
+                note = $"   <- CUT THROUGH SPEECH (rms {20 * Math.Log10(rms):N1} dBFS)";
+            }
+        }
+
+        Console.WriteLine($"  {i + 1,2}. {offset / (double)rate,7:N1}s .. " +
+                          $"{(offset + length) / (double)rate,7:N1}s  ({length / (double)rate,5:N1}s){note}");
+    }
+
+    var covered = ranges.Sum(r => r.GetOffsetAndLength(samples.Length).Length);
+    if (covered != samples.Length)
+    {
+        Console.Error.WriteLine($"FAILED: pieces cover {covered} samples, not {samples.Length}.");
+        return 1;
+    }
+
+    if (badCuts > 0)
+    {
+        Console.Error.WriteLine($"FAILED: {badCuts} cut(s) landed in speech.");
+        return 1;
+    }
+
+    Console.WriteLine(withPauses
+        ? "  every cut landed in silence, and the pieces cover the clip exactly."
+        : "  no pauses to cut at, so the clip was kept whole - which is the intended trade.");
+
+    if (!transcribe)
+    {
+        Console.WriteLine();
+        Console.WriteLine("Skipping transcription (pass --transcribe to time the real engine).");
+        return 0;
+    }
+
+    // ---- 4. What it actually costs ----
+
+    NativeLibraryLoader.TryPreferCudaNatives(log);
+
+    using var asr = new ParakeetService(log: log);
+    if (!asr.FilesPresent)
+    {
+        Console.Error.WriteLine("The speech model is not installed; run `VoxKey.Spike models parakeet`.");
+        return 1;
+    }
+
+    asr.Load();
+    if (asr.Status != ModelStatus.Ready)
+    {
+        return 1;
+    }
+
+    Console.WriteLine();
+    Console.WriteLine($"Transcribing on {asr.Provider}...");
+
+    var started = DateTime.UtcNow;
+    var words = 0;
+
+    foreach (var range in ranges)
+    {
+        var (offset, length) = range.GetOffsetAndLength(samples.Length);
+        var pieceStarted = DateTime.UtcNow;
+        var text = asr.Transcribe(samples[offset..(offset + length)]);
+        words += text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
+
+        Console.WriteLine($"  {length / (double)rate,5:N1}s of audio in " +
+                          $"{(DateTime.UtcNow - pieceStarted).TotalMilliseconds,7:N0} ms");
+    }
+
+    var total = DateTime.UtcNow - started;
+    Console.WriteLine();
+    Console.WriteLine($"Total: {total.TotalSeconds:N1}s for {seconds:N0}s of audio " +
+                      $"(realtime factor {total.TotalSeconds / seconds:0.000}), {words} word(s) out.");
+    Console.WriteLine("Before chunking, a 300s recording took about 90s here (decision 28).");
+
+    return 0;
+}
+
+/// <summary>
+/// Noise bursts above the speech threshold, separated by pauses when asked for. Phrase and
+/// pause lengths vary, so the chunker faces a realistic spread rather than a regular pattern
+/// that would flatter its search.
+/// </summary>
+static float[] SpeechShapedAudio(double seconds, int rate, bool withPauses)
+{
+    var random = new Random(7);
+    var samples = new float[(int)(seconds * rate)];
+    var at = 0;
+
+    while (at < samples.Length)
+    {
+        // A phrase: 2-8s of signal well above the -50 dBFS speech threshold.
+        var phrase = Math.Min(
+            (int)((2.0 + (random.NextDouble() * 6.0)) * rate),
+            samples.Length - at);
+
+        for (var i = 0; i < phrase; i++)
+        {
+            samples[at + i] = (float)((random.NextDouble() - 0.5) * 0.2);
+        }
+
+        at += phrase;
+
+        if (!withPauses || at >= samples.Length)
+        {
+            continue;
+        }
+
+        // A pause: 250-600 ms, comfortably past the 180 ms a cut needs.
+        var pause = Math.Min(
+            (int)((0.25 + (random.NextDouble() * 0.35)) * rate),
+            samples.Length - at);
+
+        // Not digital silence - a real room floor, well under the threshold.
+        for (var i = 0; i < pause; i++)
+        {
+            samples[at + i] = (float)((random.NextDouble() - 0.5) * 0.0002);
+        }
+
+        at += pause;
+    }
+
+    return samples;
+}
+
+static double Rms(float[] samples, int offset, int length)
+{
+    offset = Math.Max(0, offset);
+    length = Math.Min(length, samples.Length - offset);
+    if (length <= 0)
+    {
+        return 0;
+    }
+
+    var sumOfSquares = 0.0;
+    for (var i = offset; i < offset + length; i++)
+    {
+        sumOfSquares += (double)samples[i] * samples[i];
+    }
+
+    return Math.Sqrt(sumOfSquares / length);
 }
 
 /// <summary>

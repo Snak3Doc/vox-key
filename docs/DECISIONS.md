@@ -333,7 +333,9 @@ is the wrong shape of operation.
 
 `AudioChunker` splits anything over 40 s into ~30 s pieces, cutting in the middle of the
 longest pause near each boundary. The pieces are transcribed in order and the transcripts
-joined. That is about 19 s for five minutes rather than 63–90 s.
+joined. Measured end to end since, with `VoxKey.Spike handsfree 300 --transcribe`: **28.9 s
+for five minutes** rather than 63–90 s. An earlier extrapolation here said 19 s; that came
+from a warm benchmark median rather than a single pass per piece, and was never measured.
 
 **A cut is only ever made at a genuine pause.** The first version forced a cut at the target
 when the speaker had not paused, trading accuracy for latency; that was the wrong default and

@@ -222,8 +222,19 @@ the remainder is transcribed whole, however long that takes. Waiting is the bett
 cut through speech would have Parakeet invent a plausible wrong word on both sides of the
 join, and a wrong word is worse than a slow one.
 
-Ten pieces at 1,943 ms each is about **19 s instead of 63–90 s**. Short recordings, which is
-nearly all of them, are passed through untouched and are byte-for-byte unaffected.
+Extrapolating from the table above — ten pieces at 1,943 ms each — suggested about 19 s. The
+real figure is worse: `VoxKey.Spike handsfree 300 --transcribe` drives the whole path and
+measures **28.9 s for 300 s of audio**, over 12 pieces of 16–29 s, at a realtime factor of
+0.096 that stays flat across piece sizes.
+
+The gap is the extrapolation's fault, not the chunker's. The 1,943 ms came from `asrbench`,
+which reports a warm median over six passes of the same clip; a real dictation transcribes
+each piece exactly once. **90 s → 29 s** is still the win, and the flat per-piece cost is the
+thing that mattered — but 19 s was never measured and should not have been quoted as though
+it had been.
+
+Short recordings, which is nearly all of them, are passed through untouched and are
+byte-for-byte unaffected.
 
 ### Using the GPU for ASR anyway
 

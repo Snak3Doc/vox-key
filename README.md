@@ -72,7 +72,7 @@ It is unsigned, so the first person to run it sees SmartScreen's "More info → 
 | `src/VoxKey.App` | WPF: tray icon, overlay pill, Settings, dialogs, the keyboard hook, paste mechanics, theming |
 | `tests/VoxKey.Tests` | xUnit v3 — 331 tests covering the state machine, cleanup rules, safety net, settings, downloads, CUDA backend selection, audio gating and chunking, and the pipeline |
 | `tools/VoxKey.GpuCheck` | Tiny NVML probe the installer runs before copying any files |
-| `tools/VoxKey.Spike` | Developer smoke tests: list microphones, record a clip, query the GPU, re-pin model checksums, dry-run the GPU speech path (`gpuspeech`), and run the whole model pipeline headlessly |
+| `tools/VoxKey.Spike` | Developer smoke tests: list microphones, record a clip, query the GPU, re-pin model checksums, dry-run the GPU speech path (`gpuspeech`), drive the five-minute hands-free cap without talking for five minutes (`handsfree`), and run the whole model pipeline headlessly |
 | `tools/VoxKey.UiPreview` | Renders every window to PNG in both themes (Settings twice: at its shipping height and tall enough to show every section), checks the clipboard round-trip, and probes what the paste step makes of the focused window |
 
 ## Status
@@ -138,7 +138,7 @@ Two behaviours worth knowing about:
   the engine guessed at.
 - **Long recordings are split at pauses.** Past 40 seconds the audio is cut into ~30-second
   pieces at natural pauses and transcribed separately, which keeps a five-minute dictation to
-  roughly 19 seconds instead of 90. Cuts only ever land in silence; if you never pause, the
+  roughly 29 seconds instead of 90. Cuts only ever land in silence; if you never pause, the
   whole thing is transcribed in one go and simply takes longer.
 
 ## Where things are stored

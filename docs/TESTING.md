@@ -34,6 +34,41 @@ dotnet run --project tools/VoxKey.Spike -- devices   # capture endpoints with th
 dotnet run --project tools/VoxKey.Spike -- record 3  # record 3s, print sample count and dBFS
 ```
 
+### The five-minute hands-free cap, without talking for five minutes
+
+```powershell
+dotnet run --project tools/VoxKey.Spike -- handsfree
+dotnet run --project tools/VoxKey.Spike -- handsfree 300 --no-pauses
+dotnet run --project tools/VoxKey.Spike -- handsfree 300 --transcribe
+```
+
+Spec §10 step 26 asks for a five-minute hands-free recording. Most of what that check is
+worth can be had without a person talking, so this drives it headlessly:
+
+1. **The cap fires.** A real double-tap into hands-free, then ticks at the app's own 25 ms
+   cadence until the machine stops itself. It fails the run if the stop is not
+   `StopAndSubmit`, or lands more than one tick late.
+2. **Cuts land only in pauses.** Synthetic audio — bursts above the speech threshold,
+   separated by 250–600 ms pauses, with phrase lengths varied so the chunker faces a
+   realistic spread. Every cut is then re-measured with the same windowed RMS `SpeechDetector`
+   uses, and a cut through speech fails the run. `--no-pauses` checks the other half of
+   decision 28: with nowhere safe to cut, the clip must be kept whole.
+3. **What it costs.** `--transcribe` runs the real engine over the pieces.
+
+Measured on the RTX 3060 Laptop:
+
+```
+Hands-free cap: StopAndSubmit after 300.00s (cap 300s, overshoot 0 ms), machine now Idle
+Chunker: 12 piece(s)   — 16.3s to 28.8s, every cut landed in silence
+Total: 28.9s for 300s of audio (realtime factor 0.096)
+```
+
+With `--no-pauses`, one piece of 300.0 s, as intended.
+
+**What it does not cover:** the transcript is meaningless by design, so this says nothing
+about accuracy, and nothing about the text reaching the focused window. It covers the timing,
+the cut placement and the auto-stop — which is what the rewrite in decision 28 changed.
+
 ### Is GPU speech-to-text worth it on this card?
 
 ```powershell
@@ -202,9 +237,9 @@ so anything appearing in both was a bookkeeping error rather than an open task.
 
 **Genuinely open:**
 
-- [ ] A 5-minute hands-free recording → auto-stops and pastes. The only §10 step 26 check
-      never run: hands-free start and stop are verified above, but not the cap itself, and
-      the chunking path it exercises was rewritten since (decision 28).
+- [ ] A 5-minute hands-free recording → auto-stops and **pastes**. The cap and the chunking
+      it exercises are now covered headlessly (below); what remains is a human confirming the
+      text lands in the target window at the end, which no synthetic run can check.
 - [ ] Installing on a machine that has never had VoxKey, where first run fetches the models
       and the CUDA backend from scratch.
 - [ ] A card that takes the CUDA 12 backend (GTX 900/1000 series, Titan V). Built and
