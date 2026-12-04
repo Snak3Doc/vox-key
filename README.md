@@ -19,9 +19,11 @@ See [resources/SPEC.md](resources/SPEC.md) for the full specification this imple
 - 10 GB+ VRAM puts **speech-to-text on the GPU too**, which is 6x faster (33 ms against
   205 ms). VoxKey decides this per machine and fetches the full-precision model and
   sherpa-onnx's CUDA build on first run — 3.2 GB extra on a CUDA 13 card, 3.6 GB on CUDA 12,
-  so cards below the threshold are not asked to download it. Settings has a **Run speech-to-text on the GPU** toggle that
-  overrides the threshold on a card that can run it but was judged too small — an 8 GB card,
-  say. See [docs/DECISIONS.md](docs/DECISIONS.md) entry 34
+  so cards below the threshold are not asked to download it. 10 GB is a conservative margin
+  rather than a measured requirement — an 8 GB card very likely works — so Settings has a
+  **Run speech-to-text on the GPU** toggle that overrides it, and
+  `VoxKey.Spike gpuspeech --install` measures the question properly on a given card. See
+  [docs/DECISIONS.md](docs/DECISIONS.md) entry 34
 - [.NET 10 SDK](https://dotnet.microsoft.com/download) to build
 
 ## Build and run

@@ -307,9 +307,10 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
                 ? $"On at your own risk — restart VoxKey to apply. The first run after that " +
                   $"downloads about {GpuSpeechDownloadText}. If AI cleanup becomes slow, turn " +
                   "this back off."
-                : $"Off: this card's {_gpu.Info!.VramText} is under the {threshold} this normally " +
-                  "wants. Turning it on makes speech about 6x faster, but on a card with no " +
-                  "headroom AI cleanup was measured going from 0.5 s to 4.9 s.";
+                : $"Off: this card's {_gpu.Info!.VramText} is under the {threshold} VoxKey " +
+                  "switches this on by itself at — a cautious margin, not a hard requirement. " +
+                  "Turning it on makes speech about 6x faster, but on a card with no headroom " +
+                  "AI cleanup was measured going from 0.5 s to 4.9 s.";
         }
     }
 

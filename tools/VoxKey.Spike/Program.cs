@@ -653,6 +653,19 @@ static async Task<int> GpuSpeechAsync(bool install)
              "           measured here that worked.",
     });
 
+    if (!automatic && headroom >= 1_500)
+    {
+        // An 8 GB card lands here, and the mismatch is the honest state of things: the gate
+        // carries a margin for what happens during a decode, which nobody measured until
+        // --install below started doing it.
+        Console.WriteLine();
+        Console.WriteLine("  Note: the arithmetic is comfortable but the gate still says no. The");
+        Console.WriteLine("  gate is deliberately more conservative than the sums, because the load");
+        Console.WriteLine("  footprint is not the peak and the peak was never measured. This is");
+        Console.WriteLine("  the card the Settings override exists for - and --install below");
+        Console.WriteLine("  measures the peak, which is the number the gate is guessing at.");
+    }
+
     if (!install)
     {
         Console.WriteLine();
@@ -702,12 +715,82 @@ static async Task<int> GpuSpeechAsync(bool install)
         }
     }
 
-    // ---- Does it actually land in VRAM? ----
-
-    Console.WriteLine();
-    Console.WriteLine("Loading the full-precision model on the GPU…");
+    // ---- Cleanup speed with the GPU to itself, as the baseline to compare against ----
 
     long Used() => gpuService.TryGetMemoryUsage(out var used, out _) ? used : -1;
+
+    static float[] Noise(double seconds)
+    {
+        var random = new Random(1);
+        var samples = new float[(int)(AudioCaptureService.TargetSampleRate * seconds)];
+        for (var i = 0; i < samples.Length; i++)
+        {
+            samples[i] = (float)((random.NextDouble() - 0.5) * 0.002);
+        }
+
+        return samples;
+    }
+
+    var cleanupCases = new[]
+    {
+        "Um, so I was thinking we could, uh, ship the installer on Tuesday, no, Wednesday.",
+        "I need to, I need to finish the report before the meeting at 3, I mean 4.",
+        "So the thing is, uh, we should probably just, you know, test it first.",
+    };
+
+    var cleanupSettings = new AppSettings { CustomVocabulary = [] };
+
+    async Task<double> TimeCleanupAsync(LlmCleanupService service)
+    {
+        var rules = new RulesCleanup();
+        var times = new List<double>();
+
+        foreach (var input in cleanupCases)
+        {
+            var (_, _, took) = await service.CleanAsync(rules.Apply(input), cleanupSettings);
+            times.Add(took.TotalMilliseconds);
+        }
+
+        times.Sort();
+        return times[times.Count / 2];
+    }
+
+    LlamaRuntime.Configure(log, verbose: false);
+
+    using var llm = new LlmCleanupService(log: log) { CudaDirectory = runtime.DirectoryFor(flavour) };
+    var cleanupAlone = -1.0;
+
+    if (wantsLlm && llm.FilePresent)
+    {
+        Console.WriteLine();
+        Console.WriteLine("Loading the AI cleanup model on its own, to time it with the card to itself...");
+
+        llm.Load();
+        if (llm.IsReady)
+        {
+            // Warm-up first: the first generation pays kernel compilation and flatters nothing.
+            await TimeCleanupAsync(llm);
+            cleanupAlone = await TimeCleanupAsync(llm);
+
+            Console.WriteLine($"  cleanup alone: {cleanupAlone:N0} ms median, {Used():N0} MiB in use");
+        }
+        else
+        {
+            Console.WriteLine("  the cleanup model did not load; skipping the comparison.");
+        }
+    }
+    else
+    {
+        Console.WriteLine();
+        Console.WriteLine(llm.FilePresent
+            ? "AI cleanup is off, so nothing would contend with speech for the card."
+            : "The AI cleanup model is not installed, so there is nothing to compare against.");
+    }
+
+    // ---- Does the speech model actually land in VRAM? ----
+
+    Console.WriteLine();
+    Console.WriteLine("Loading the full-precision speech model on the GPU...");
 
     var before = Used();
     var started = DateTime.UtcNow;
@@ -725,6 +808,8 @@ static async Task<int> GpuSpeechAsync(bool install)
     if (asr.Status != ModelStatus.Ready)
     {
         Console.Error.WriteLine($"FAILED to load (status {asr.Status}) - see the log above.");
+        Console.Error.WriteLine("With the cleanup model already resident, that is itself the " +
+                                "answer: there is not room on this card for both.");
         return 1;
     }
 
@@ -741,24 +826,89 @@ static async Task<int> GpuSpeechAsync(bool install)
         return 1;
     }
 
-    // One real decode, so the answer covers the convolutions cuDNN is actually needed for
-    // rather than just the allocation.
-    var samples = new float[AudioCaptureService.TargetSampleRate * 3];
-    var random = new Random(1);
-    for (var i = 0; i < samples.Length; i++)
-    {
-        samples[i] = (float)((random.NextDouble() - 0.5) * 0.002);
-    }
-
-    var decodeStarted = DateTime.UtcNow;
-    asr.Transcribe(samples);
-    Console.WriteLine($"  decoded 3.0s of audio in {(DateTime.UtcNow - decodeStarted).TotalMilliseconds:N0} ms");
+    // ---- Peak VRAM across chunk lengths ----
+    //
+    // The load-time footprint is not the whole story: ONNX Runtime's CUDA allocator grows its
+    // arena during inference, and the encoder's cost rises faster than linearly with audio
+    // length. The 10 GB gate carries a margin for this that nobody measured, so measure it.
+    // 30s is what AudioChunker targets, making it the realistic worst case for one chunk.
 
     Console.WriteLine();
-    Console.WriteLine("GPU speech-to-text works on this card. Turn on 'Run speech-to-text on " +
-                      "the GPU' in Settings and restart VoxKey to use it.");
-    Console.WriteLine("If AI cleanup becomes slow afterwards, that is the headroom problem - " +
-                      "turn it back off.");
+    Console.WriteLine("Peak VRAM while decoding (the load figure is not the peak):");
+    Console.WriteLine($"  {"audio",7}  {"decode",10}  {"peak VRAM",12}  {"over load",10}");
+
+    var loaded = Used();
+    var worstPeak = loaded;
+
+    foreach (var seconds in new[] { 3.0, 10.0, 30.0 })
+    {
+        var samples = Noise(seconds);
+        var peak = loaded;
+
+        using var sampling = new CancellationTokenSource();
+        var token = sampling.Token;
+        var sampler = Task.Run(async () =>
+        {
+            while (!token.IsCancellationRequested)
+            {
+                peak = Math.Max(peak, Used());
+                try
+                {
+                    await Task.Delay(5, token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+            }
+        });
+
+        var decodeStarted = DateTime.UtcNow;
+        asr.Transcribe(samples);
+        var decodeMs = (DateTime.UtcNow - decodeStarted).TotalMilliseconds;
+
+        await sampling.CancelAsync();
+        await sampler;
+
+        peak = Math.Max(peak, Used());
+        worstPeak = Math.Max(worstPeak, peak);
+
+        Console.WriteLine($"  {seconds,6:0.#}s  {decodeMs,7:N0} ms  {peak,8:N0} MiB  {peak - loaded,7:N0} MiB");
+    }
+
+    // ---- Cleanup speed with both resident ----
+
+    if (cleanupAlone > 0 && llm.IsReady)
+    {
+        Console.WriteLine();
+        Console.WriteLine("Timing AI cleanup again, now sharing the card with the speech model...");
+
+        var together = await TimeCleanupAsync(llm);
+        var ratio = together / cleanupAlone;
+
+        Console.WriteLine($"  cleanup alone    : {cleanupAlone,8:N0} ms");
+        Console.WriteLine($"  cleanup together : {together,8:N0} ms   ({ratio:0.0}x)");
+        Console.WriteLine();
+        Console.WriteLine(ratio switch
+        {
+            < 1.3 => "  VERDICT: cleanup is essentially unaffected. GPU speech is worth it here.",
+            < 2.0 => "  VERDICT: cleanup is measurably slower but still usable. Your call - and\n" +
+                     "           speech is the larger saving of the two.",
+            _ => "  VERDICT: cleanup has collapsed. This is the headroom problem the gate\n" +
+                 "           exists for; leave speech on the CPU.",
+        });
+    }
+
+    if (gpuService.TryGetMemoryUsage(out _, out var totalVram))
+    {
+        Console.WriteLine();
+        Console.WriteLine($"Worst peak seen: {worstPeak:N0} MiB of {totalVram:N0} MiB " +
+                          $"({totalVram - worstPeak:N0} MiB spare).");
+    }
+
+    Console.WriteLine();
+    Console.WriteLine("The speech model runs on the GPU here. Turn on 'Run speech-to-text on the " +
+                      "GPU' in Settings and restart VoxKey to use it.");
     return 0;
 }
 

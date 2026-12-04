@@ -59,12 +59,23 @@ Would download:
            cleanup instead of 0.5 s. Leave speech on the CPU.
 ```
 
-Add `--install` to actually fetch the pieces and load-test the model. That checks the thing
-the arithmetic cannot: whether it ends up in VRAM. sherpa-onnx's CPU build accepts
-`provider="cuda"`, prints "Fallback to cpu!" and carries on, so the command verifies the VRAM
-grew rather than trusting the provider name, then decodes a clip so cuDNN's convolutions are
-exercised and not just the allocation. This is the first thing to run on a card above the
-gate, since none of that path has run on real hardware here.
+Add `--install` to fetch the pieces and measure what the dry run can only estimate. It:
+
+1. loads the **cleanup model alone** and times three cleanups — the baseline, with the card
+   to itself;
+2. loads the **full-precision speech model** and checks it really is in VRAM. sherpa-onnx's
+   CPU build accepts `provider="cuda"`, prints "Fallback to cpu!" and carries on, so the
+   provider name proves nothing and the VRAM delta is the real check;
+3. decodes 3 s, 10 s and 30 s of audio while **polling VRAM every 5 ms**, reporting the peak
+   at each. The load footprint is not the peak: ONNX Runtime's CUDA allocator grows its arena
+   during inference, and the encoder's cost rises faster than linearly with audio length. 30 s
+   is what `AudioChunker` targets, so it is the realistic worst case for one chunk;
+4. times the same three cleanups **again**, now sharing the card, and reports the ratio.
+
+Step 3 is the number the 10 GB gate is guessing at, and step 4 turns "is this worth it" into
+a measurement instead of a verdict. This is the first thing to run on a card above the gate,
+or on an 8 GB card deciding whether to use the override — none of that path has run on real
+hardware here.
 
 ## End-to-end checks with real models
 

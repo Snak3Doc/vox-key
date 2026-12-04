@@ -485,14 +485,25 @@ A card with room makes it a clear win. VoxKey now decides per machine:
 | < 10 GB | int8 on the CPU, 205 ms | none |
 | ≥ 10 GB | fp32 on the GPU, 33 ms | fp32 export (2.3 GB) + sherpa-onnx CUDA build and cuDNN (0.8 GB on CUDA 13, 1.3 GB on CUDA 12) |
 
-**Why 10 GB and not 8.** The two models are 2,701 MiB and 3,375 MiB of weights, 6,076 MiB
-before a single compute buffer. An 8 GB card would clear that with ~2 GB spare; the 2B
-experiment ran fine on 1,115 MiB, so 8 GB would very likely work. But the failure mode is not
-a graceful one — it is llama.cpp spilling and cleanup going ten times slower — and nobody here
-has an 8 GB card to find the cliff on. 10 GB covers the cards this actually matters for
-(1080 Ti, 3080, 4070 Ti Super and up) with roughly 4 GB to spare, and a card under it loses
-170 ms a dictation, which nobody notices. `CudaCatalog.GpuSpeechVramThresholdMiB` is one
-constant if that turns out to be too cautious.
+**Why 10 GB and not 8, and why that is a guess.** The two models are 2,701 MiB and 3,375 MiB
+of weights, 6,076 MiB before a single compute buffer. An 8 GB card clears that with about
+2,100 MiB spare — and the one configuration measured near that much headroom (fp32 speech plus
+the 2B cleanup model, 1,115 MiB spare) ran fine, at 219–367 ms. **On the evidence, 8 GB should
+work.**
+
+10 GB is not a measured requirement, then; it is a margin, chosen because the failure mode is
+not graceful (llama.cpp spilling, cleanup going ten times slower) and nobody here has an 8 GB
+card to find the cliff on. The specific thing unmeasured is the gap between a model's load
+footprint and its peak during a decode: ONNX Runtime's CUDA allocator grows its arena as it
+runs, and every VRAM figure in this repo was taken at load. The margin covers a quantity
+nobody put a number on.
+
+So the number is held loosely, three ways. `CudaCatalog.GpuSpeechVramThresholdMiB` is a single
+constant. The Settings override (below) lets a card decide for itself. And
+`VoxKey.Spike gpuspeech --install` now measures the missing number directly — peak VRAM while
+decoding 3 s, 10 s and 30 s of audio, plus cleanup timed with and without the speech model
+resident. The first 8 GB or 10 GB card to run it settles this properly, and the gate should
+move to match what it finds rather than staying at a round number chosen for comfort.
 
 **Three things had to be separated.** The fp32 export is a different Hugging Face repo and
 keeps its encoder weights in an external 2.4 GB `encoder.weights` file, so it gets its own
@@ -531,11 +542,14 @@ the log, and starts normally on the CPU.
 
 **There is a way to check before committing.** `VoxKey.Spike gpuspeech` reports what the gate
 makes of the card, exactly what the override would download and where, and what the VRAM
-arithmetic predicts, without fetching anything. With `--install` it fetches the pieces, loads
-the full-precision model, and verifies it really is in VRAM — sherpa-onnx's CPU build accepts
-`provider="cuda"` and silently falls back, so the VRAM delta is the only honest check — then
-decodes a clip so the answer covers the convolutions cuDNN is needed for rather than just the
-allocation. On the 6 GB card here it correctly says not to.
+arithmetic predicts, without fetching anything. Where the arithmetic is comfortable but the
+gate still says no — an 8 GB card — it says so plainly rather than hiding the disagreement.
+
+With `--install` it measures instead of estimating: cleanup timed alone, then the
+full-precision model loaded and verified to be in VRAM (sherpa-onnx's CPU build accepts
+`provider="cuda"` and silently falls back, so the VRAM delta is the only honest check), then
+peak VRAM sampled every 5 ms while decoding 3 s, 10 s and 30 s, then the same cleanups timed
+again with both resident. On the 6 GB card here the dry run correctly says not to.
 
 **Untested on real hardware.** Nobody on this project has a 10 GB card. The fp32-on-GPU and
 VRAM numbers are measured, but the cuDNN download, the Pascal path and the whole gate above
