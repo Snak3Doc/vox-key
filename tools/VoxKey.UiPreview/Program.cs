@@ -80,6 +80,11 @@ internal static class Program
 
             Capture(new SettingsWindow(viewModel, theme), Path.Combine(outputDirectory, $"settings-{suffix}.png"));
 
+            if (!dark)
+            {
+                ReportFooterWidth(viewModel);
+            }
+
             // The window scrolls at its shipping height, so also capture it tall enough to
             // show every section at once - otherwise a review only ever sees the top third.
             var tall = new SettingsWindow(viewModel, theme) { Height = 1400 };
@@ -257,5 +262,39 @@ internal static class Program
             System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(
                 () => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
         }
+    }
+
+    /// <summary>
+    /// Prints how wide the Settings footer wants to be. The window is sized from this rather
+    /// than from a guess, because the status line trims silently when it does not fit and the
+    /// GPU/CPU marker is the first thing lost.
+    /// </summary>
+    private static void ReportFooterWidth(SettingsViewModel viewModel)
+    {
+        const double FooterPadding = 20 * 2;   // Border Padding="20,10"
+        const double Gap = 16;                 // the hint's left margin
+
+        var status = MeasureCaption(viewModel.StatusFooter);
+        var hint = Math.Max(
+            MeasureCaption("Changes apply instantly"),
+            MeasureCaption("Restart VoxKey to apply"));
+
+        Console.WriteLine($"footer needs {status + Gap + hint + FooterPadding:N0}px " +
+                          $"(status {status:N0} + gap {Gap} + hint {hint:N0} + padding {FooterPadding})");
+        Console.WriteLine($"  status: {viewModel.StatusFooter}");
+    }
+
+    private static double MeasureCaption(string text)
+    {
+        var block = new System.Windows.Controls.TextBlock
+        {
+            Text = text,
+            TextWrapping = TextWrapping.NoWrap,
+            FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"),
+            FontSize = 12,
+        };
+
+        block.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        return block.DesiredSize.Width;
     }
 }

@@ -81,9 +81,10 @@ Working end to end on an RTX 3060 Laptop (6 GB, CUDA 13.4). A four-second dictat
 speech to pasted text in about a second — ASR ~250 ms on the CPU, AI cleanup ~700 ms on the
 GPU, with 2.7 GB of VRAM in use.
 
-Verified by hand: push-to-talk, hands-free, Esc-cancel, shortcut passthrough, the
-no-text-field and admin-window fallbacks, microphone unplug and reconnect, back-to-back
-dictations, the five-minute hands-free cap, and Discord and Chrome as paste targets. Real use
+Verified by hand: push-to-talk, hands-free start and stop, Esc-cancel, shortcut passthrough,
+the no-text-field and admin-window fallbacks, microphone unplug and reconnect, back-to-back
+dictations, and Discord and Chrome as paste targets. The five-minute hands-free cap is the
+one check from the spec's manual matrix that has not been run. Real use
 found five bugs that the unit tests did not, all since fixed:
 
 - the cleanup model reasoning out loud and blowing its token budget

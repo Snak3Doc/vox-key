@@ -197,25 +197,30 @@ download has to fetch the models and cuBLAS from scratch.
 
 ### Still to do
 
-- [ ] Word, Chrome/Edge text fields, VS Code, Discord/Slack (Electron), Windows Terminal
-- [x] An elevated Command Prompt → **nothing happens at all**, not even the overlay. This is
-      UIPI, not a defect: a normal app's keyboard hook never sees input bound for an elevated
-      window. Documented as a limitation (decision 24). It did expose a real bug in the
-      elevation check, now fixed (decision 25).
-- [x] **Both verified in one run.** Started a dictation in Notepad, switched to an elevated
-      Command Prompt. The recording completed by itself rather than stranding (decision 27),
-      the elevation check fired, and the text was left on the clipboard:
+The table above is the record of what has actually been run. This list is only what has not,
+so anything appearing in both was a bookkeeping error rather than an open task.
 
-      ```
-      An elevated window has focus; leaving the text on the clipboard.
-      Dictation done: 4.5s audio, ASR 410 ms, AI 773 ms, paste AdminWindow.
-      ```
+**Genuinely open:**
 
-      The next dictation (13.1 s) pasted normally, confirming the stale held-key flag is gone
-      and the following press arms first time. Nothing was cancelled and no speech was lost —
-      this is §3.14's fallback working, not a failure.
-- [ ] Two monitors, at 100% and 150% DPI
-- [ ] Light and dark themes, and switching Windows' theme while running
-- [ ] Three dictations queued in quick succession
-- [ ] Unplug the microphone mid-recording → expect "Microphone disconnected"
-- [ ] A 5-minute hands-free recording → auto-stops and pastes
+- [ ] A 5-minute hands-free recording → auto-stops and pastes. The only §10 step 26 check
+      never run: hands-free start and stop are verified above, but not the cap itself, and
+      the chunking path it exercises was rewritten since (decision 28).
+- [ ] Installing on a machine that has never had VoxKey, where first run fetches the models
+      and the CUDA backend from scratch.
+- [ ] A card that takes the CUDA 12 backend (GTX 900/1000 series, Titan V). Built and
+      unit-tested, never executed — a GTX 1080 Ti is the intended first test.
+- [ ] A card past the 10 GB VRAM gate, for GPU speech-to-text. `VoxKey.Spike gpuspeech
+      --install` is the check to run; see above.
+
+**Deferred by the project owner**, who will report back if anything turns up in normal use
+rather than these being worked through as a list:
+
+- [ ] Word, VS Code, Slack, Windows Terminal as paste targets. Chrome's address bar and
+      Discord are verified above; these are the remaining targets from §10 step 26.
+- [ ] Two monitors, at 100% and 150% DPI.
+- [ ] Switching Windows' theme while VoxKey is running. Both themes themselves are rendered
+      and checked every build by `VoxKey.UiPreview`; it is the live switch that is unverified.
+
+**Closed as verified** — recorded in the table above, listed here only because earlier
+versions of this file carried them as open: microphone unplug and reconnect, three
+dictations queued in quick succession, and Discord and Chrome as paste targets.

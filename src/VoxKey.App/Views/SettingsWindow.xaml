@@ -4,7 +4,7 @@
         xmlns:vm="clr-namespace:VoxKey.App.ViewModels"
         Style="{StaticResource Window.App}"
         Title="VoxKey"
-        Width="520" Height="720" MinWidth="460" MinHeight="520"
+        Width="620" Height="760" MinWidth="460" MinHeight="520"
         WindowStartupLocation="CenterScreen"
         d:DataContext="{d:DesignInstance vm:SettingsViewModel}"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
