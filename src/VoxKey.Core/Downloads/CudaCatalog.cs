@@ -188,12 +188,18 @@ public static class CudaCatalog
         CanRunGpuSpeech(gpu) && gpu!.TotalMemoryMiB >= GpuSpeechVramThresholdMiB;
 
     /// <summary>
-    /// Whether to put speech on the GPU, honouring a user override of the VRAM gate. The
-    /// override cannot conjure a runtime for an architecture that has none, so a Kepler card
-    /// stays on the CPU however the setting is left.
+    /// Whether to put speech on the GPU. <paramref name="preference"/> is the user's explicit
+    /// choice and overrides the VRAM gate in either direction — on for a card judged too
+    /// small, off for one with room whose VRAM is wanted elsewhere — while null leaves the
+    /// gate to decide. No preference can conjure a runtime for an architecture that has none,
+    /// so a Kepler card stays on the CPU however the setting is left.
     /// </summary>
-    public static bool ShouldUseGpuSpeech(GpuInfo? gpu, bool overrideVramGate) =>
-        overrideVramGate ? CanRunGpuSpeech(gpu) : SupportsGpuSpeech(gpu);
+    public static bool ShouldUseGpuSpeech(GpuInfo? gpu, bool? preference) => preference switch
+    {
+        true => CanRunGpuSpeech(gpu),
+        false => false,
+        null => SupportsGpuSpeech(gpu),
+    };
 
     /// <summary>VRAM the full-precision speech model took at load, measured (docs/MODELS.md).</summary>
     public const long Fp32SpeechVramMiB = 3_375;

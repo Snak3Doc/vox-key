@@ -42,12 +42,21 @@ public sealed class AppSettings
     public bool SoundCuesEnabled { get; set; } = true;
 
     /// <summary>
-    /// Ignores the VRAM gate and puts speech-to-text on the GPU on a card that would
-    /// otherwise be judged too small (see <c>CudaCatalog.GpuSpeechVramThresholdMiB</c>).
-    /// Off by default, read only at startup, and ignored entirely by a card whose
-    /// architecture has no CUDA speech runtime.
+    /// Whether speech-to-text runs on the GPU, overriding the VRAM gate in either direction:
+    /// true puts it there on a card judged too small, false keeps it off a card with room to
+    /// spare (whose VRAM the user may want for something else). Null, the default, leaves the
+    /// decision to <c>CudaCatalog.SupportsGpuSpeech</c>. Read only at startup, and ignored
+    /// entirely by a card whose architecture has no CUDA speech runtime.
     /// </summary>
-    public bool ForceGpuSpeech { get; set; }
+    public bool? GpuSpeechEnabled { get; set; }
+
+    /// <summary>
+    /// The boolean this replaced, which could only force GPU speech *on*. Kept so a settings
+    /// file that has it does not silently lose the choice; <see cref="Normalise"/> folds it in.
+    /// </summary>
+    [JsonPropertyName("forceGpuSpeech")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? LegacyForceGpuSpeech { get; set; }
 
     [JsonIgnore]
     public TimeSpan HandsFreeMax => TimeSpan.FromSeconds(HandsFreeMaxSeconds);
@@ -66,7 +75,7 @@ public sealed class AppSettings
         Theme = Theme,
         StartWithWindows = StartWithWindows,
         SoundCuesEnabled = SoundCuesEnabled,
-        ForceGpuSpeech = ForceGpuSpeech,
+        GpuSpeechEnabled = GpuSpeechEnabled,
     };
 
     /// <summary>
@@ -94,6 +103,14 @@ public sealed class AppSettings
         {
             Theme = AppTheme.FollowWindows;
         }
+
+        // A file written before the setting could mean "off" only ever said "force it on".
+        if (GpuSpeechEnabled is null && LegacyForceGpuSpeech == true)
+        {
+            GpuSpeechEnabled = true;
+        }
+
+        LegacyForceGpuSpeech = null;
 
         CustomVocabulary = NormaliseVocabulary(CustomVocabulary);
     }

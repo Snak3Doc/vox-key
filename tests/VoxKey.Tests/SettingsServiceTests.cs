@@ -28,8 +28,8 @@ public sealed class SettingsServiceTests
         Assert.True(settings.StartWithWindows);
         Assert.True(settings.SoundCuesEnabled);
 
-        // Off by default: the VRAM gate decides unless someone deliberately overrides it.
-        Assert.False(settings.ForceGpuSpeech);
+        // Null by default: the VRAM gate decides until someone says otherwise either way.
+        Assert.Null(settings.GpuSpeechEnabled);
         Assert.Empty(settings.CustomVocabulary);
     }
 
@@ -51,7 +51,7 @@ public sealed class SettingsServiceTests
             Theme = AppTheme.Dark,
             StartWithWindows = false,
             SoundCuesEnabled = false,
-            ForceGpuSpeech = true,
+            GpuSpeechEnabled = true,
         };
         written.Hotkey.HoldThresholdMs = 300;
 
@@ -67,7 +67,7 @@ public sealed class SettingsServiceTests
         Assert.Equal(AppTheme.Dark, read.Theme);
         Assert.False(read.StartWithWindows);
         Assert.False(read.SoundCuesEnabled);
-        Assert.True(read.ForceGpuSpeech);
+        Assert.True(read.GpuSpeechEnabled);
         Assert.Equal(300, read.Hotkey.HoldThresholdMs);
     }
 
@@ -206,13 +206,37 @@ public sealed class VocabularyNormalisationTests
     public void HandlesNull() => Assert.Empty(AppSettings.NormaliseVocabulary(null));
 
     [Fact]
-    public void Clone_CarriesTheGpuSpeechOverride()
+    public void Clone_CarriesTheGpuSpeechChoice()
     {
         // Settings are cloned before the Settings window edits them, so a field missed here
         // silently reverts the moment the user opens that window.
-        var original = new AppSettings { ForceGpuSpeech = true };
+        Assert.True(new AppSettings { GpuSpeechEnabled = true }.Clone().GpuSpeechEnabled);
+        Assert.False(new AppSettings { GpuSpeechEnabled = false }.Clone().GpuSpeechEnabled);
+        Assert.Null(new AppSettings().Clone().GpuSpeechEnabled);
+    }
 
-        Assert.True(original.Clone().ForceGpuSpeech);
-        Assert.False(new AppSettings().Clone().ForceGpuSpeech);
+    [Theory]
+    [InlineData(true, true)]
+    // The old boolean could only mean "force on", so false carried no choice and must stay
+    // null - not become an explicit "off" that would override the gate on a big card.
+    [InlineData(false, null)]
+    public void Normalise_FoldsInTheOldForceGpuSpeechFlag(bool legacy, bool? expected)
+    {
+        var settings = new AppSettings { LegacyForceGpuSpeech = legacy };
+
+        settings.Normalise();
+
+        Assert.Equal(expected, settings.GpuSpeechEnabled);
+        Assert.Null(settings.LegacyForceGpuSpeech);
+    }
+
+    [Fact]
+    public void Normalise_DoesNotLetTheOldFlagOverrideAnExplicitChoice()
+    {
+        var settings = new AppSettings { GpuSpeechEnabled = false, LegacyForceGpuSpeech = true };
+
+        settings.Normalise();
+
+        Assert.False(settings.GpuSpeechEnabled);
     }
 }

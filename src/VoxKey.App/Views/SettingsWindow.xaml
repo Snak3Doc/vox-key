@@ -121,8 +121,8 @@
                         <TextBlock Style="{StaticResource Text.Section}" Text="Speech-to-text" />
 
                         <CheckBox Content="Run speech-to-text on the GPU"
-                                  IsEnabled="{Binding ForceGpuSpeechEnabled}"
-                                  IsChecked="{Binding ForceGpuSpeech, Mode=TwoWay}" />
+                                  IsEnabled="{Binding GpuSpeechEnabledSettable}"
+                                  IsChecked="{Binding GpuSpeechEnabled, Mode=TwoWay}" />
 
                         <TextBlock Style="{StaticResource Text.Caption}" Margin="0,12,0,0"
                                    TextWrapping="Wrap"
@@ -182,7 +182,6 @@
                                             <TextBlock Text="{Binding}" VerticalAlignment="Center" />
                                             <Button Style="{StaticResource Button.ChipClose}"
                                                     Margin="6,0,0,0"
-                                                    ToolTip="Remove"
                                                     Command="{Binding DataContext.RemoveVocabularyCommand,
                                                               RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                                                     CommandParameter="{Binding}" />

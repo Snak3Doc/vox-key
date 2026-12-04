@@ -535,10 +535,24 @@ itself does not move: "promising" is advice, not a decision, and the card still 
 asked. The outlook also accounts for AI cleanup being switched off, which frees the 2,701 MiB
 it would have held and turns the same 6 GB card from "don't" into "fine".
 
-It is deliberately not a free-for-all. The toggle is disabled on a card that clears the gate
-anyway (nothing to override) and on an architecture with no CUDA speech runtime, where turning
-it on could only mislead — `CudaCatalog.CanRunGpuSpeech` is a hard capability check that the
-override does not get to skip, so a Kepler card stays on the CPU however the setting is left.
+**It overrides the gate in both directions.** The first version only let a card turn GPU
+speech *on*, and disabled the checkbox once a card cleared the gate — nothing to override,
+the reasoning went. That was wrong: the speech model holds about 3.3 GB of VRAM, and someone
+with a 12 GB card may well want it back for a game. So the setting is a `bool?` — true, false,
+or null meaning "let the gate decide" — and the checkbox is live on any card that can run GPU
+speech at all. A card past the gate gets it ticked by default and can untick it; a card under
+the gate can tick it. An explicit choice has to beat the gate in both directions, or an
+unticked box would silently re-tick itself on the next launch.
+
+The one thing no preference can do is conjure a runtime for an architecture that has none.
+`CudaCatalog.CanRunGpuSpeech` is a hard capability check that sits outside the setting, so a
+Kepler card stays on the CPU however the box is left, and there the checkbox is disabled
+because ticking it could only mislead.
+
+Renaming the setting needed care: the boolean it replaced could only ever mean "force on", so
+a stored `false` carried no choice at all. `Normalise` folds a legacy `true` into the new
+setting and leaves a legacy `false` as null, rather than inventing an explicit "off" that
+would then override the gate on a large card.
 It takes effect at startup rather than instantly, because switching may mean a 3.2 GB
 download (3.6 GB on a CUDA 12 card, whose speech runtime is larger), and the log says plainly when the GPU path was forced rather than chosen, so a
 "why did cleanup get slow" report has the answer in it.

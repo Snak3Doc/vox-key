@@ -246,23 +246,29 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     /// </summary>
     public bool GpuSpeechPossible => CudaCatalog.CanRunGpuSpeech(_gpu.Info);
 
-    /// <summary>True when the card clears the VRAM gate on its own, so there is nothing to override.</summary>
+    /// <summary>True when the card clears the VRAM gate on its own, so this is on by default.</summary>
     public bool GpuSpeechAutomatic => CudaCatalog.SupportsGpuSpeech(_gpu.Info);
 
-    /// <summary>The override is only offered to a card that could run it but was judged too small.</summary>
-    public bool ForceGpuSpeechEnabled => GpuSpeechPossible && !GpuSpeechAutomatic;
+    /// <summary>
+    /// Settable on any card that can run it at all. A card past the gate gets it switched on
+    /// by default but can still turn it off — that VRAM may be wanted for a game — and a card
+    /// under the gate can turn it on. Only an architecture with no runtime is locked out.
+    /// </summary>
+    public bool GpuSpeechEnabledSettable => GpuSpeechPossible;
 
-    public bool ForceGpuSpeech
+    public bool GpuSpeechEnabled
     {
-        get => GpuSpeechAutomatic || (_settings.ForceGpuSpeech && GpuSpeechPossible);
+        get => CudaCatalog.ShouldUseGpuSpeech(_gpu.Info, _settings.GpuSpeechEnabled);
         set
         {
-            if (!ForceGpuSpeechEnabled || _settings.ForceGpuSpeech == value)
+            if (!GpuSpeechPossible || GpuSpeechEnabled == value)
             {
                 return;
             }
 
-            _settings.ForceGpuSpeech = value;
+            // Always store the explicit choice, so "off" on a card past the gate sticks
+            // rather than being re-decided by the gate on the next launch.
+            _settings.GpuSpeechEnabled = value;
             Persist();
             Raise();
             Raise(nameof(GpuSpeechHelperText));
@@ -298,13 +304,22 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
                       $"{_gpu.Info.ComputeCapabilityText}), so speech-to-text runs on the CPU.";
             }
 
+            var vram = _gpu.Info!.VramText;
+            var on = GpuSpeechEnabled;
+
+            // A card past the gate: on unless the user said otherwise, and they may well
+            // want to, since this holds about 3.3 GB of VRAM that a game would also like.
             if (outlook == GpuSpeechOutlook.Automatic)
             {
-                return $"On automatically: this card's {_gpu.Info!.VramText} of VRAM has room for " +
-                       "the full-precision model alongside the cleanup model.";
+                return on
+                    ? $"On: this card's {vram} of VRAM has room for the full-precision model " +
+                      "alongside the cleanup model. Turn it off to keep that VRAM free for " +
+                      "something else — speech then runs on the CPU, about 170 ms slower."
+                    : $"Off, by your choice. This card's {vram} has room for it, and turning " +
+                      "it on makes speech about 6x faster. Restart VoxKey to apply.";
             }
 
-            if (_settings.ForceGpuSpeech)
+            if (on)
             {
                 return "On at your own risk — restart VoxKey to apply. The first run after that " +
                        $"downloads about {GpuSpeechDownloadText}. If AI cleanup becomes slow, " +
@@ -312,11 +327,9 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             }
 
             var headroom = CudaCatalog.ProjectedHeadroomMiB(_gpu.Info, LlmCleanupEnabled);
-            var vram = _gpu.Info!.VramText;
 
-            // Same card, same gate, very different advice - which is the point. A 6 GB card
-            // was measured failing badly here; an 8 GB card has more room than the one
-            // configuration measured working.
+            // Same gate, very different advice. A 6 GB card was measured failing badly here;
+            // an 8 GB card has more room than the one configuration measured working.
             return outlook switch
             {
                 GpuSpeechOutlook.Discouraged =>
@@ -327,14 +340,14 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
                 GpuSpeechOutlook.Uncertain =>
                     $"Might work. {vram} leaves roughly {headroom:N0} MB spare once both models " +
                     "are loaded — close to the one configuration measured running fine, so it " +
-                    $"is worth a try, but watch whether AI cleanup slows down. Downloads about " +
+                    "is worth a try, but watch whether AI cleanup slows down. Downloads about " +
                     $"{GpuSpeechDownloadText}.",
 
                 _ =>
                     $"Worth trying. {vram} leaves roughly {headroom:N0} MB spare once both " +
                     "models are loaded — more than any setup measured here that ran well. " +
                     "VoxKey does not switch this on by itself below 10 GB only because no card " +
-                    $"that size has been tested. Speech becomes about 6x faster. Downloads " +
+                    "that size has been tested. Speech becomes about 6x faster. Downloads " +
                     $"about {GpuSpeechDownloadText}.",
             };
         }

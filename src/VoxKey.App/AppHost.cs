@@ -136,8 +136,9 @@ public sealed class AppHost : IAsyncDisposable
             // Speech goes on the GPU only when there is room for it alongside the cleanup
             // model. Below the threshold the int8 model on the CPU is both faster and safer,
             // unless the user has explicitly asked to try anyway.
-            var forced = _settings.ForceGpuSpeech && !CudaCatalog.SupportsGpuSpeech(_gpu.Info);
-            _gpuSpeech = CudaCatalog.ShouldUseGpuSpeech(_gpu.Info, _settings.ForceGpuSpeech);
+            var preference = _settings.GpuSpeechEnabled;
+            var forced = preference == true && !CudaCatalog.SupportsGpuSpeech(_gpu.Info);
+            _gpuSpeech = CudaCatalog.ShouldUseGpuSpeech(_gpu.Info, preference);
 
             if (_gpuSpeech && forced)
             {
@@ -150,13 +151,21 @@ public sealed class AppHost : IAsyncDisposable
             {
                 _log.Info($"{_gpu.Info!.TotalMemoryMiB} MiB of VRAM: speech-to-text will use the GPU too.");
             }
-            else if (_settings.ForceGpuSpeech)
+            else if (preference == true)
             {
                 // Asked for, but the architecture has no speech runtime - say so rather than
                 // leaving a setting that looks on and does nothing.
                 _log.Warn("Speech-to-text cannot use the GPU on this card whatever the setting: " +
                           $"there is no CUDA speech runtime for compute capability " +
                           $"{_gpu.Info!.ComputeCapabilityText}.");
+            }
+            else if (preference == false)
+            {
+                // Turned off deliberately on a card that has room - most likely to keep the
+                // VRAM free for something else. Say so, or the log looks like a fault.
+                _log.Info("Speech-to-text is on the CPU because the setting is switched off, " +
+                          $"though this card's {_gpu.Info!.TotalMemoryMiB} MiB of VRAM has room " +
+                          "for it.");
             }
             else
             {
@@ -520,7 +529,7 @@ public sealed class AppHost : IAsyncDisposable
                           "on the GPU' setting has been turned back off. Speech will run on " +
                           "the CPU; turn it on again in Settings to retry.");
 
-                _settings.ForceGpuSpeech = false;
+                _settings.GpuSpeechEnabled = false;
                 _settingsService.Save(_settings);
                 _gpuSpeech = false;
 
@@ -542,7 +551,7 @@ public sealed class AppHost : IAsyncDisposable
     /// </summary>
     private bool CancelledOnlyTheOptionalGpuSpeechDownload(ModelDownloadService downloads, bool wantsLlm)
     {
-        if (!_gpuSpeech || !_settings.ForceGpuSpeech)
+        if (!_gpuSpeech || _settings.GpuSpeechEnabled != true)
         {
             return false;
         }

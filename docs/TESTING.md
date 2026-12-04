@@ -6,7 +6,7 @@
 dotnet test --solution VoxKey.slnx
 ```
 
-322 tests, all in `tests/VoxKey.Tests`. They cover the parts the spec's §12 called out as
+327 tests, all in `tests/VoxKey.Tests`. They cover the parts the spec's §12 called out as
 the testing focus, plus the pieces that turned out to be easy to get wrong:
 
 | Area | What is covered |
@@ -22,7 +22,7 @@ the testing focus, plus the pieces that turned out to be easy to get wrong:
 | Level meter | The dBFS mapping at its boundaries, window length, fast attack and the 150 ms release |
 | Single instance | Acquire/refuse/release, and the named-pipe "open Settings" round trip |
 | CUDA backend choice | Which backend each architecture gets (Turing+ → CUDA 13, Maxwell to Volta → CUDA 12, Kepler and older → none), that every package and library name is pinned, and that CUDA 12 carries the CUDA runtime while CUDA 13 does not |
-| GPU speech-to-text | That each card size gets its own advice (a 6 GB card discouraged, an 8 GB card told it has room, a 10 GB card switched on by itself), that "promising" never switches the gate itself, that turning AI cleanup off frees the room it held, that no architecture without a runtime is ever called promising, the 10 GB VRAM gate at its boundaries, the Settings override turning it on below the gate and changing nothing above it, that the override cannot conjure a runtime for an architecture that has none, a Pascal card with room still qualifying, that a card with no CUDA backend never qualifies whatever its VRAM, that the speech runtime and cleanup backend install into separate folders and neither satisfies the other, a partial cuDNN counting as not installed, and the fp32 model's pins and external weights file |
+| GPU speech-to-text | That a card with room can still be told no and the choice sticks, that no preference overrides a missing runtime, that the old force-on-only flag folds into the new three-state setting without inventing an "off" nobody chose, that each card size gets its own advice (a 6 GB card discouraged, an 8 GB card told it has room, a 10 GB card switched on by itself), that "promising" never switches the gate itself, that turning AI cleanup off frees the room it held, that no architecture without a runtime is ever called promising, the 10 GB VRAM gate at its boundaries, the Settings override turning it on below the gate and changing nothing above it, that the override cannot conjure a runtime for an architecture that has none, a Pascal card with room still qualifying, that a card with no CUDA backend never qualifies whatever its VRAM, that the speech runtime and cleanup backend install into separate folders and neither satisfies the other, a partial cuDNN counting as not installed, and the fp32 model's pins and external weights file |
 
 ## Hardware smoke tests
 

@@ -588,9 +588,14 @@ static async Task<int> GpuSpeechAsync(bool install)
     Line("CUDA speech runtime for this architecture", canRun ? "yes" : "NO");
     Line($"VRAM {gpu.Info.TotalMemoryMiB:N0} MiB vs the {CudaCatalog.GpuSpeechVramThresholdMiB:N0} MiB gate",
         automatic ? "over - on automatically" : "under");
-    Line("'Run speech-to-text on the GPU' setting", settings.ForceGpuSpeech ? "on" : "off");
+    Line("'Run speech-to-text on the GPU' setting", settings.GpuSpeechEnabled switch
+    {
+        true => "on (set by you)",
+        false => "off (set by you)",
+        null => "left to the VRAM gate",
+    });
     Line("=> VoxKey would run speech on",
-        CudaCatalog.ShouldUseGpuSpeech(gpu.Info, settings.ForceGpuSpeech) ? "the GPU" : "the CPU");
+        CudaCatalog.ShouldUseGpuSpeech(gpu.Info, settings.GpuSpeechEnabled) ? "the GPU" : "the CPU");
 
     if (!canRun)
     {

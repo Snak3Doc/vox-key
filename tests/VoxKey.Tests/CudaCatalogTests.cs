@@ -192,8 +192,8 @@ public sealed class CudaCatalogTests
     {
         var card = Card("card", 8, 6, vramMiB);
 
-        Assert.False(CudaCatalog.ShouldUseGpuSpeech(card, overrideVramGate: false));
-        Assert.True(CudaCatalog.ShouldUseGpuSpeech(card, overrideVramGate: true));
+        Assert.False(CudaCatalog.ShouldUseGpuSpeech(card, preference: null));
+        Assert.True(CudaCatalog.ShouldUseGpuSpeech(card, preference: true));
     }
 
     [Fact]
@@ -201,8 +201,29 @@ public sealed class CudaCatalogTests
     {
         var card = Card("RTX 4090", 8, 9, 24_576);
 
-        Assert.True(CudaCatalog.ShouldUseGpuSpeech(card, overrideVramGate: false));
-        Assert.True(CudaCatalog.ShouldUseGpuSpeech(card, overrideVramGate: true));
+        Assert.True(CudaCatalog.ShouldUseGpuSpeech(card, preference: null));
+        Assert.True(CudaCatalog.ShouldUseGpuSpeech(card, preference: true));
+    }
+
+    [Fact]
+    public void ACardWithRoomCanStillBeToldNo()
+    {
+        // The VRAM may be wanted for a game. An explicit "off" has to beat the gate, or the
+        // checkbox would silently re-tick itself on the next launch.
+        var card = Card("RTX 4090", 8, 9, 24_576);
+
+        Assert.True(CudaCatalog.SupportsGpuSpeech(card));
+        Assert.False(CudaCatalog.ShouldUseGpuSpeech(card, preference: false));
+    }
+
+    [Fact]
+    public void NoPreferenceEverOverridesAMissingRuntime()
+    {
+        var kepler = Card("GTX 780", 3, 5, 24_576);
+
+        Assert.False(CudaCatalog.ShouldUseGpuSpeech(kepler, preference: true));
+        Assert.False(CudaCatalog.ShouldUseGpuSpeech(kepler, preference: false));
+        Assert.False(CudaCatalog.ShouldUseGpuSpeech(kepler, preference: null));
     }
 
     [Theory]
@@ -214,8 +235,8 @@ public sealed class CudaCatalogTests
         var card = Card("card", major, minor, 24_576);
 
         Assert.False(CudaCatalog.CanRunGpuSpeech(card));
-        Assert.False(CudaCatalog.ShouldUseGpuSpeech(card, overrideVramGate: true));
-        Assert.False(CudaCatalog.ShouldUseGpuSpeech(null, overrideVramGate: true));
+        Assert.False(CudaCatalog.ShouldUseGpuSpeech(card, preference: true));
+        Assert.False(CudaCatalog.ShouldUseGpuSpeech(null, preference: true));
     }
 
     [Fact]
@@ -306,7 +327,7 @@ public sealed class CudaCatalogTests
 
         Assert.Equal(GpuSpeechOutlook.Promising, CudaCatalog.OutlookFor(card, includeCleanup: true));
         Assert.False(CudaCatalog.SupportsGpuSpeech(card));
-        Assert.False(CudaCatalog.ShouldUseGpuSpeech(card, overrideVramGate: false));
-        Assert.True(CudaCatalog.ShouldUseGpuSpeech(card, overrideVramGate: true));
+        Assert.False(CudaCatalog.ShouldUseGpuSpeech(card, preference: null));
+        Assert.True(CudaCatalog.ShouldUseGpuSpeech(card, preference: true));
     }
 }
