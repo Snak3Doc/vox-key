@@ -13,6 +13,7 @@ public sealed class AppState : INotifyPropertyChanged
     private int _queuedJobs;
     private ModelStatus _parakeet = ModelStatus.NotInstalled;
     private ModelStatus _llm = ModelStatus.NotInstalled;
+    private bool _parakeetOnGpu;
     private string? _lastFinalText;
     private string? _statusNote;
 
@@ -41,6 +42,18 @@ public sealed class AppState : INotifyPropertyChanged
     {
         get => _llm;
         set => Set(ref _llm, value);
+    }
+
+    /// <summary>
+    /// Whether the speech model really ended up in VRAM. Verified by a VRAM delta rather than
+    /// by the provider name, because sherpa-onnx's CPU build accepts provider="cuda" and
+    /// quietly falls back. Surfaced in Settings so a GPU attempt that did not take is visible
+    /// without opening the log.
+    /// </summary>
+    public bool ParakeetOnGpu
+    {
+        get => _parakeetOnGpu;
+        set => Set(ref _parakeetOnGpu, value);
     }
 
     /// <summary>Most recent pasted text. Memory only, cleared on exit (spec §5.4).</summary>

@@ -70,7 +70,7 @@ It is unsigned, so the first person to run it sees SmartScreen's "More info → 
 |---|---|
 | `src/VoxKey.Core` | Everything testable without a UI: settings, the hotkey state machine, audio capture, cleanup rules, the LLM safety net, the job pipeline, model downloads, GPU detection |
 | `src/VoxKey.App` | WPF: tray icon, overlay pill, Settings, dialogs, the keyboard hook, paste mechanics, theming |
-| `tests/VoxKey.Tests` | xUnit v3 — 327 tests covering the state machine, cleanup rules, safety net, settings, downloads, CUDA backend selection, audio gating and chunking, and the pipeline |
+| `tests/VoxKey.Tests` | xUnit v3 — 331 tests covering the state machine, cleanup rules, safety net, settings, downloads, CUDA backend selection, audio gating and chunking, and the pipeline |
 | `tools/VoxKey.GpuCheck` | Tiny NVML probe the installer runs before copying any files |
 | `tools/VoxKey.Spike` | Developer smoke tests: list microphones, record a clip, query the GPU, re-pin model checksums, dry-run the GPU speech path (`gpuspeech`), and run the whole model pipeline headlessly |
 | `tools/VoxKey.UiPreview` | Renders every window to PNG in both themes (Settings twice: at its shipping height and tall enough to show every section), checks the clipboard round-trip, and probes what the paste step makes of the focused window |

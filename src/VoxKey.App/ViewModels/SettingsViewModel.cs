@@ -48,6 +48,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private string _newVocabularyWord = string.Empty;
     private bool _monitoring;
     private bool _applying;
+    private bool _gpuSpeechChangedThisSession;
     private bool _disposed;
 
     public SettingsViewModel(
@@ -269,9 +270,11 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             // Always store the explicit choice, so "off" on a card past the gate sticks
             // rather than being re-decided by the gate on the next launch.
             _settings.GpuSpeechEnabled = value;
+            _gpuSpeechChangedThisSession = true;
             Persist();
             Raise();
             Raise(nameof(GpuSpeechHelperText));
+            Raise(nameof(FooterHint));
         }
     }
 
@@ -290,6 +293,15 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>
+    /// Where speech-to-text is actually running right now, or null before it has loaded.
+    /// The footer carries this too, but is the first thing to truncate at this window's
+    /// width, so this section - which is about exactly this - is where it has to be legible.
+    /// </summary>
+    private string? RunningOn => _state.Parakeet != ModelStatus.Ready
+        ? null
+        : _state.ParakeetOnGpu ? "Running on the GPU." : "Running on the CPU.";
+
     public string GpuSpeechHelperText
     {
         get
@@ -307,23 +319,40 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             var vram = _gpu.Info!.VramText;
             var on = GpuSpeechEnabled;
 
-            // A card past the gate: on unless the user said otherwise, and they may well
-            // want to, since this holds about 3.3 GB of VRAM that a game would also like.
+            if (_gpuSpeechChangedThisSession)
+            {
+                return on
+                    ? "Restart VoxKey to apply. The first run after that downloads about " +
+                      $"{GpuSpeechDownloadText} if it has not already."
+                    : "Restart VoxKey to apply. Speech will run on the CPU, about 170 ms " +
+                      "slower per dictation, and the VRAM stays free.";
+            }
+
+            // Asked for, loaded, and not in VRAM: sherpa-onnx fell back and said nothing.
+            // Without this, Settings looks identical to a successful run.
+            if (on && _state.Parakeet == ModelStatus.Ready && !_state.ParakeetOnGpu)
+            {
+                return "Switched on, but the model did not end up on the GPU — speech is " +
+                       "running on the CPU instead. The log says why; turning this off will " +
+                       "stop VoxKey trying on each launch.";
+            }
+
+            var lead = RunningOn is { } running ? running + " " : string.Empty;
+
             if (outlook == GpuSpeechOutlook.Automatic)
             {
                 return on
-                    ? $"On: this card's {vram} of VRAM has room for the full-precision model " +
+                    ? $"{lead}This card's {vram} of VRAM has room for the full-precision model " +
                       "alongside the cleanup model. Turn it off to keep that VRAM free for " +
                       "something else — speech then runs on the CPU, about 170 ms slower."
-                    : $"Off, by your choice. This card's {vram} has room for it, and turning " +
-                      "it on makes speech about 6x faster. Restart VoxKey to apply.";
+                    : $"{lead}Off by your choice, though this card's {vram} has room for it. " +
+                      "Turning it on makes speech about 6x faster.";
             }
 
             if (on)
             {
-                return "On at your own risk — restart VoxKey to apply. The first run after that " +
-                       $"downloads about {GpuSpeechDownloadText}. If AI cleanup becomes slow, " +
-                       "turn this back off.";
+                return $"{lead}Switched on against the usual {vram} threshold. If AI cleanup " +
+                       "becomes slow, this is the first thing to turn back off.";
             }
 
             var headroom = CudaCatalog.ProjectedHeadroomMiB(_gpu.Info, LlmCleanupEnabled);
@@ -333,19 +362,19 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             return outlook switch
             {
                 GpuSpeechOutlook.Discouraged =>
-                    $"Not recommended on this card. With {vram} there would be about " +
+                    $"{lead}Not recommended on this card: with {vram} there would be about " +
                     $"{headroom:N0} MB spare once both models are loaded, and AI cleanup was " +
                     "measured going from 0.5 s to 4.9 s with that little room.",
 
                 GpuSpeechOutlook.Uncertain =>
-                    $"Might work. {vram} leaves roughly {headroom:N0} MB spare once both models " +
-                    "are loaded — close to the one configuration measured running fine, so it " +
-                    "is worth a try, but watch whether AI cleanup slows down. Downloads about " +
+                    $"{lead}Might work — {vram} leaves roughly {headroom:N0} MB spare once both " +
+                    "models are loaded, close to the one configuration measured running fine. " +
+                    "Worth a try, but watch whether AI cleanup slows down. Downloads about " +
                     $"{GpuSpeechDownloadText}.",
 
                 _ =>
-                    $"Worth trying. {vram} leaves roughly {headroom:N0} MB spare once both " +
-                    "models are loaded — more than any setup measured here that ran well. " +
+                    $"{lead}Worth trying — {vram} leaves roughly {headroom:N0} MB spare once " +
+                    "both models are loaded, more than any setup measured here that ran well. " +
                     "VoxKey does not switch this on by itself below 10 GB only because no card " +
                     "that size has been tested. Speech becomes about 6x faster. Downloads " +
                     $"about {GpuSpeechDownloadText}.",
@@ -468,11 +497,24 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
                 : !_settings.LlmCleanupEnabled ? "off"
                 : Describe(_state.Llm);
 
-            return $"{gpu} · Parakeet {Describe(_state.Parakeet)} · AI cleanup {llm}";
+            var parakeet = Describe(_state.Parakeet);
+            if (_state.Parakeet == ModelStatus.Ready)
+            {
+                parakeet += _state.ParakeetOnGpu ? " (GPU)" : " (CPU)";
+            }
+
+            return $"{gpu} · Parakeet {parakeet} · AI cleanup {llm}";
         }
     }
 
-    public string FooterHint => "Changes apply instantly";
+    /// <summary>
+    /// Every setting but one applies live. GPU speech is read at startup, because switching
+    /// it can mean a multi-gigabyte download, so saying "changes apply instantly" while that
+    /// one is pending would be a plain untruth.
+    /// </summary>
+    public string FooterHint => _gpuSpeechChangedThisSession
+        ? "Restart VoxKey to apply"
+        : "Changes apply instantly";
 
     /// <summary>Opens the mic for the live test meter while the window is on screen.</summary>
     public void StartLevelMonitoring()
@@ -525,6 +567,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     public void RefreshStatus()
     {
         Raise(nameof(CleanupHelperText));
+        Raise(nameof(GpuSpeechHelperText));
         Raise(nameof(StatusFooter));
         Raise(nameof(LlmCleanupEnabled));
         Raise(nameof(CleanupLevelEnabled));

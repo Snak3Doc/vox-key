@@ -6,7 +6,7 @@
 dotnet test --solution VoxKey.slnx
 ```
 
-327 tests, all in `tests/VoxKey.Tests`. They cover the parts the spec's §12 called out as
+331 tests, all in `tests/VoxKey.Tests`. They cover the parts the spec's §12 called out as
 the testing focus, plus the pieces that turned out to be easy to get wrong:
 
 | Area | What is covered |

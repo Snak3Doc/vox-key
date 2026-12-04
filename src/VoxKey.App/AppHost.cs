@@ -622,6 +622,12 @@ public sealed class AppHost : IAsyncDisposable
         Application.Current.Dispatcher.BeginInvoke(() =>
         {
             _state.Parakeet = status;
+
+            // Only true once the model is loaded and verified to be in VRAM; a GPU attempt
+            // that silently fell back to the CPU reports false, which is the case worth
+            // seeing in Settings.
+            _state.ParakeetOnGpu = status == ModelStatus.Ready && _asr.RunningOnGpu;
+
             _settingsViewModel?.RefreshStatus();
         });
 

@@ -26,17 +26,28 @@
                 BorderBrush="{DynamicResource Brush.Surface.Border}"
                 BorderThickness="0,1,0,0"
                 Padding="20,10">
+            <!--
+                Two real columns rather than a guessed right margin on an overlaid TextBlock:
+                the hint is wider than the 120px that used to be reserved for it, so the
+                trimmed status ran straight into it with no gap.
+            -->
             <Grid>
-                <TextBlock Style="{StaticResource Text.Caption}"
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0"
+                           Style="{StaticResource Text.Caption}"
                            Text="{Binding StatusFooter}"
                            TextWrapping="NoWrap"
                            TextTrimming="CharacterEllipsis"
                            ToolTip="{Binding StatusFooter}"
-                           HorizontalAlignment="Left" VerticalAlignment="Center"
-                           Margin="0,0,120,0" />
-                <TextBlock Style="{StaticResource Text.Caption}"
+                           HorizontalAlignment="Left" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1"
+                           Style="{StaticResource Text.Caption}"
                            Text="{Binding FooterHint}"
-                           HorizontalAlignment="Right" VerticalAlignment="Center" />
+                           Margin="16,0,0,0"
+                           VerticalAlignment="Center" />
             </Grid>
         </Border>
 
