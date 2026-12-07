@@ -36,8 +36,17 @@ public sealed class AppSettings
 
     public AppTheme Theme { get; set; } = AppTheme.FollowWindows;
 
-    /// <summary>Mirrors the HKCU Run value; the registry is the source of truth on load.</summary>
-    public bool StartWithWindows { get; set; } = true;
+    /// <summary>
+    /// Mirrors the HKCU Run value; the registry is the source of truth on load.
+    ///
+    /// Off by default. A dictation app that installs itself into every login without being
+    /// asked is the kind of thing people resent, and the old default of <c>true</c> could
+    /// never take effect anyway: <see cref="Startup.StartWithWindows.Reconcile(bool)"/> lets the
+    /// registry win, and on a fresh install there is no Run value, so the first launch read
+    /// the absent key as "the user turned it off" and persisted false. The default now says
+    /// what the app actually does. Turn it on in Settings.
+    /// </summary>
+    public bool StartWithWindows { get; set; }
 
     public bool SoundCuesEnabled { get; set; } = true;
 

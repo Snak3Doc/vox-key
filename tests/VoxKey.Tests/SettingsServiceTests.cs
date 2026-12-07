@@ -25,7 +25,9 @@ public sealed class SettingsServiceTests
         Assert.True(settings.LlmCleanupEnabled);
         Assert.Equal(CleanupLevel.Light, settings.CleanupLevel);
         Assert.Equal(AppTheme.FollowWindows, settings.Theme);
-        Assert.True(settings.StartWithWindows);
+        // Off by default: see AppSettings.StartWithWindows. The registry wins on load, so a
+        // default of true was unreachable on a fresh install as well as unwanted.
+        Assert.False(settings.StartWithWindows);
         Assert.True(settings.SoundCuesEnabled);
 
         // Null by default: the VRAM gate decides until someone says otherwise either way.

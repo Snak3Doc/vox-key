@@ -250,7 +250,23 @@ public sealed class AppHost : IAsyncDisposable
         _disposed = true;
         _tickTimer.Stop();
 
+        // Everything owned by the UI thread is disposed here, before the await below.
+        //
+        // This runs on the UI thread, but the continuation after an awaited
+        // ConfigureAwait(false) does not, and a DispatcherObject disposed from a thread-pool
+        // thread throws ("the calling thread cannot access this object"). That is what used
+        // to happen on quit: _overlay.Dispose() closes a Window and _tray.Dispose() disposes
+        // a TaskbarIcon, both of them DispatcherObjects. Marshalling back is not an option
+        // either, because App.OnExit blocks the UI thread waiting on this task, so a
+        // Dispatcher.Invoke would deadlock. Disposing them first costs nothing: _disposed is
+        // already set, and every callback that could touch them is posted through the
+        // dispatcher, which is shutting down.
         _hook?.Dispose();
+        _overlay?.Dispose();
+        _tray?.Dispose();
+        _theme?.Dispose();
+        _settingsViewModel?.Dispose();
+
         if (_pipeline is not null)
         {
             await _pipeline.DisposeAsync().ConfigureAwait(false);
@@ -259,11 +275,7 @@ public sealed class AppHost : IAsyncDisposable
         _audio?.Dispose();
         _asr?.Dispose();
         _llm?.Dispose();
-        _overlay?.Dispose();
-        _tray?.Dispose();
         _cues?.Dispose();
-        _theme?.Dispose();
-        _settingsViewModel?.Dispose();
 
         _log.Info("VoxKey stopped.");
         _log.Dispose();

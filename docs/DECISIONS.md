@@ -583,3 +583,51 @@ VRAM numbers are measured, but the cuDNN download, the Pascal path and the whole
 10 GB are unverified — a 1080 Ti is the intended first test. The fallback exists for exactly
 this reason, and the override is there so the threshold being wrong costs a checkbox rather
 than a release.
+
+## 35. Start with Windows is off by default (§3.19)
+
+§3.19 specifies the toggle default as ON. It is now OFF, for two reasons.
+
+The first is that the default could never take effect. `StartWithWindows.Reconcile` lets the
+registry win over `settings.json`, which is right — the user may have turned the entry off in
+Task Manager, and that choice has to outlive a settings file. But on a fresh install there is
+no `VoxKey` value under HKCU `Run`, and the installer does not write one, so the first launch
+read the absent key as "turned off", overrode the default and persisted `false`. Every new
+install was already starting with Windows disabled; the spec's default was unreachable.
+
+The second is that it is the better default anyway. A dictation tool that adds itself to every
+login unasked is the kind of thing people resent finding later, and the checkbox is two clicks
+away in Settings.
+
+The fix is the smaller half: `AppSettings.StartWithWindows` now defaults to `false`, so the
+code says what the app does. The reconcile logic is unchanged.
+
+## 36. Quitting threw, because disposal crossed off the UI thread (§6.9)
+
+Quitting from the tray logged an unhandled exception every time:
+
+```
+[ERR] Unhandled exception on the UI thread. | AggregateException: One or more errors
+occurred. (The calling thread cannot access this object because a different thread owns it.)
+   at VoxKey.App.App.OnExit(ExitEventArgs e) in App.xaml.cs:line 49
+```
+
+`AppHost.DisposeAsync` awaited `_pipeline.DisposeAsync().ConfigureAwait(false)` and then
+disposed the overlay and the tray icon. The continuation after that await runs on a
+thread-pool thread, and both of those are `DispatcherObject`s — `_overlay.Dispose()` closes a
+`Window`, `_tray.Dispose()` disposes a `TaskbarIcon` — so each one failed its thread check.
+
+Marshalling the continuation back is not available: `App.OnExit` blocks the UI thread on
+`.Wait(5s)`, so a `Dispatcher.Invoke` would deadlock instead of throwing. Everything the UI
+thread owns is therefore disposed *before* the await, while the method is still on that
+thread. Nothing is lost by the reordering: `_disposed` is set first, and every callback that
+could reach those objects is posted through the dispatcher, which is shutting down.
+
+The app exited anyway before this fix — the handler logs and swallows UI-thread exceptions by
+design (§10 step 25) — but the throw cut the rest of the teardown short. In the old order the
+overlay came after the pipeline, audio, ASR and LLM but before the sound cues, the theme
+service and the Settings view-model, so those three were never disposed, the theme's
+`SystemEvents.UserPreferenceChanged` handler was left subscribed, and `_log.Dispose()` never
+ran: no log in `%LocalAppData%\VoxKey\logs` contains the "VoxKey stopped." line it is
+supposed to end with. Harmless at process exit, but it is also the reason the failure went
+unnoticed for so long.
