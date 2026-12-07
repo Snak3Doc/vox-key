@@ -59,7 +59,7 @@ dotnet publish tools/VoxKey.GpuCheck -c Release -r win-x64 --self-contained fals
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer/VoxKey.iss
 ```
 
-Produces `installer/Output/VoxKey-1.0.0-setup.exe`, about 13 MB: a per-user install needing
+Produces `installer/Output/VoxKey-1.0.1-setup.exe`, about 13 MB: a per-user install needing
 no admin rights, which runs the bundled NVML probe first and refuses to install without a
 usable NVIDIA GPU. No CUDA libraries are bundled — VoxKey reads the card's architecture on
 first run and downloads the backend it can actually use, since CUDA 13 and CUDA 12 cover

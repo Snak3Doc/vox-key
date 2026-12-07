@@ -9,7 +9,7 @@
 ; then compile this script with Inno Setup 6.
 
 #define AppName "VoxKey"
-#define AppVersion "1.0.0"
+#define AppVersion "1.0.1"
 #define AppPublisher "VoxKey"
 #define AppExeName "VoxKey.exe"
 

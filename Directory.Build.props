@@ -15,7 +15,7 @@
     <InvariantGlobalization>false</InvariantGlobalization>
     <Company>VoxKey</Company>
     <Product>VoxKey</Product>
-    <Version>1.0.0</Version>
+    <Version>1.0.1</Version>
     <NeutralLanguage>en</NeutralLanguage>
   </PropertyGroup>
 </Project>
